@@ -34,7 +34,7 @@ GIT_SHA     = $(shell git rev-parse --short=12 HEAD)
 IMAGE       = geolife-api:$(GIT_SHA)
 
 .PHONY: aws-whoami aws-build aws-push aws-export-points aws-publish-model aws-promote aws-deploy aws-url aws-smoke \
-	aws-pause aws-resume aws-call-challenger aws-canary-check
+	aws-pause aws-resume aws-call-challenger aws-canary-check aws-job aws-dlq
 
 aws-whoami:     ## tài khoản và user đang dùng
 	aws sts get-caller-identity
@@ -81,6 +81,8 @@ aws-smoke:      ## gọi các endpoint qua HTTP API, kiểm mã trả về
 	expect 404 -X POST $(API_URL)/v1/users/999999/predictions; \
 	expect 400 -X POST "$(API_URL)/v1/users/$(SMOKE_USER)/predictions?start=hom-qua"; \
 	expect 404 $(API_URL)/khong-co; \
+	expect 202 -X POST $(API_URL)/v1/users/$(SMOKE_USER)/prediction-jobs; \
+	expect 404 $(API_URL)/v1/jobs/00000000-0000-4000-8000-000000000000; \
 	exit $$fail
 
 # Function URL của alias challenger dùng AWS_IAM: ký SigV4 bằng credential của profile đang dùng.
@@ -98,16 +100,32 @@ N ?= 100
 aws-canary-check:  ## N request tuần tự qua HTTP API: tỉ lệ, 5xx, latency khi ấm theo Lambda version (N=100)
 	uv run python scripts/canary_check.py -n $(N)
 
-# Đặt reserved concurrency về 0 bằng aws CLI để có hiệu lực ngay, không qua terraform plan;
-# ghi paused vào tfvars để make aws-deploy sau đó không bật lại.
-aws-pause:      ## chặn mọi request: reserved concurrency của function về 0
+U ?= 83
+aws-job:        ## gửi một job qua HTTP API, poll tới khi xong, so với endpoint sync: make aws-job U=83 [ARGS="--start ..."]
+	@test -n "$(API_URL)" || { echo "stack app chưa có (make aws-promote)"; exit 1; }
+	API_URL=$(API_URL) uv run python scripts/run_job.py $(U) --compare $(ARGS)
+
+aws-dlq:        ## số message trong hàng đợi job và DLQ (đang hiện, đang được xử lý)
+	@for q in jobs_queue_url jobs_dlq_url; do \
+		echo "$$q: $$(aws sqs get-queue-attributes --queue-url $$($(APP) output -raw $$q) \
+			--attribute-names ApproximateNumberOfMessages ApproximateNumberOfMessagesNotVisible \
+			--query 'Attributes' --output text)"; done
+
+# Đặt reserved concurrency về 0 và tắt event source mapping bằng aws CLI để có hiệu lực ngay, không qua
+# terraform plan; ghi paused vào tfvars để make aws-deploy sau đó không bật lại.
+# Message gửi trong lúc tạm dừng nằm lại trên hàng đợi (giữ 4 ngày), bật lại thì worker xử lý tiếp.
+aws-pause:      ## chặn mọi request và dừng worker: reserved concurrency về 0, tắt event source mapping
 	echo 'paused = true' > $(PAUSE_VARS)
 	aws lambda put-function-concurrency --function-name geolife-api --reserved-concurrent-executions 0
+	aws lambda update-event-source-mapping --uuid $$($(APP) output -raw jobs_mapping_uuid) --no-enabled > /dev/null
+	aws lambda put-function-concurrency --function-name geolife-worker --reserved-concurrent-executions 0
 
 aws-resume:     ## bật lại sau aws-pause
 	echo 'paused = false' > $(PAUSE_VARS)
 	aws lambda put-function-concurrency --function-name geolife-api \
 		--reserved-concurrent-executions $$($(APP) output -raw api_reserved_concurrency)
+	aws lambda delete-function-concurrency --function-name geolife-worker
+	aws lambda update-event-source-mapping --uuid $$($(APP) output -raw jobs_mapping_uuid) --enabled > /dev/null
 
 # ---- Terraform: make tf-<lệnh> S=<stack>, vd. make tf-plan S=foundation ----
 # bootstrap giữ state ở local; các stack khác lưu state trong bucket do bootstrap tạo.

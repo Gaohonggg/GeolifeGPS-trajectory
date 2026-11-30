@@ -19,3 +19,13 @@ class Settings(BaseSettings):
     # ~0,3 giây đã dùng trước khi import (khởi động Python, awslambdaric); phần dư còn lại cho dao động giữa các lần init.
     init_budget_s: float = 8.5
     openapi_path: Path = APP_ROOT / "docs" / "openapi.yaml"
+
+    # Job bất đồng bộ (geolife_api.jobs). Thiếu bảng hoặc hàng đợi thì endpoint job trả 503 jobs_unavailable.
+    jobs_table: str | None = None
+    jobs_queue_url: str | None = None
+    job_ttl_days: float = 7.0       # DynamoDB xoá job sau chừng này ngày kể từ lúc gửi (cột TTL)
+    # Worker: số lần nhận message tối đa, bằng maxReceiveCount của hàng đợi; lần cuối vẫn lỗi tạm thời thì job failed.
+    job_max_receives: int = 3
+    job_retry_delay_s: float = 30.0  # lần thử thứ n sau lỗi tạm thời chờ n × chừng này giây
+    # Job running quá chừng này giây thì coi worker đã dừng và cho claim lại; phải lớn hơn timeout của worker.
+    job_stale_s: float = 150.0

@@ -7,11 +7,13 @@ Nguồn: [`infra/`](../../../infra) (ba stack `bootstrap`, `foundation`, `app`) 
 | 1 | Stack, state, cấu hình chung |
 | 2 | `bootstrap`: bucket state |
 | 3 | `foundation`: bucket artifacts, ECR, budget, output |
-| 4–8 | `app`: function, quyền, alias, HTTP API, log |
-| 9 | Biến của `app` và file tfvars |
-| 10 | Output của `app` |
-| 11 | Ai gọi ai, bằng quyền gì |
-| 12 | Makefile: các lệnh AWS |
+| 4–7 | `app`: function API, quyền, alias, HTTP API |
+| 8 | `app`: job bất đồng bộ (DynamoDB, SQS, function worker) |
+| 9 | `app`: data source và local |
+| 10 | Biến của `app` và file tfvars |
+| 11 | Output của `app` |
+| 12 | Ai gọi ai, bằng quyền gì |
+| 13 | Makefile: các lệnh AWS |
 
 ## 1. Stack, state, cấu hình chung
 
@@ -114,7 +116,7 @@ Nguồn: [`infra/app/function.tf`](../../../infra/app/function.tf), [`main.tf`](
 | `image_config` | `entry_point = ["python", "-m", "awslambdaric"]`, `command = ["geolife_api.lambda_handlers.api"]` | Cùng giá trị với `ENTRYPOINT` / `CMD` của image; khai báo ở đây để function khác dùng cùng image với handler khác |
 | RAM | `api_memory = 2048` MB (~1,15 vCPU) | Request lớn nhất dùng 1,5 GB ([`sizing.md`](sizing.md)) |
 | Timeout | `api_timeout = 29` giây | Dưới 30 giây của API Gateway, để request quá hạn được ghi lỗi ở Lambda |
-| Reserved concurrency | `api_reserved_concurrency = 10`; 0 khi `paused = true` | Trần số request chạy cùng lúc, tức trần chi phí mỗi giờ |
+| Reserved concurrency | `api_reserved_concurrency = 30`; 0 khi `paused = true` | Trần số request chạy cùng lúc, tức trần chi phí mỗi giờ |
 | `publish` | `true` | Mỗi lần cấu hình (`$LATEST`) đổi, Lambda đóng một version mới bất biến |
 | Ngoài VPC | Không khai báo `vpc_config` | Function đọc S3 qua endpoint công khai của AWS, không cần NAT hay VPC endpoint |
 
@@ -124,6 +126,8 @@ Nguồn: [`infra/app/function.tf`](../../../infra/app/function.tf), [`main.tf`](
 | --- | --- | --- |
 | `MODEL_URI` | `s3://<bucket>/models/geolife_home_office/v=<latest_model_version>/model` | Terraform; `latest_model_version` do `make aws-promote` ghi |
 | `POINTS_URI` | `s3://<bucket>/data/serving/v_<data_version>` (`data_version = 1`) | Terraform |
+| `JOBS_TABLE`, `JOBS_QUEUE_URL` | `geolife-jobs`, URL của hàng đợi `geolife-jobs` | Terraform (`async.tf`). Thiếu một trong hai thì endpoint job trả `503 jobs_unavailable` (vd. `make api` ở local) |
+| `JOB_TTL_DAYS` | `job_ttl_days = 7` | Terraform |
 | `INIT_BUDGET_S` | Không đặt, mặc định 8,5 giây (`geolife_api.config.Settings`) | Code |
 | `HOME`, `NUMBA_CACHE_DIR` | `/tmp`, `/tmp/numba` | Image: trên Lambda chỉ `/tmp` ghi được |
 
@@ -145,9 +149,21 @@ Hai loại quyền, trả lời hai câu hỏi khác nhau ([`knowledges.md`](kno
 | --- | --- | --- |
 | `s3:GetObject` | `data/serving/*`, `models/geolife_home_office/*` | Đọc điểm và model |
 | `s3:ListBucket` | Bucket artifacts, điều kiện `s3:prefix` ∈ {`data/serving/*`, `models/geolife_home_office/*`} | Để S3 trả `404` (không phải `403`) cho user không tồn tại ([`knowledges.md`](knowledges.md) mục 3); MLflow liệt kê thư mục model khi tải |
+| `dynamodb:PutItem`, `GetItem`, `UpdateItem` | Bảng `geolife-jobs` | Tạo job, đọc job; `UpdateItem` để đánh dấu `failed` khi không gửi được message |
+| `sqs:SendMessage` | Hàng đợi `geolife-jobs` | Gửi `{"job_id"}` |
 | `logs:CreateLogStream`, `logs:PutLogEvents` | Log group của function | Ghi log |
 
-Role không ghi được vào bucket: function không sửa được model hay dữ liệu.
+Role không ghi được vào bucket: function không sửa được model hay dữ liệu. Hai statement S3 dùng chung với role của worker (`local.read_artifacts`).
+
+**Execution role `geolife-worker`.** Trust: `lambda.amazonaws.com`.
+
+| Quyền | Phạm vi | Vì sao |
+| --- | --- | --- |
+| `s3:GetObject`, `s3:ListBucket` | Như role `geolife-api` | Đọc điểm và model |
+| `dynamodb:GetItem`, `dynamodb:UpdateItem` | Bảng `geolife-jobs` | Claim job, ghi kết quả; không tạo job |
+| `sqs:ReceiveMessage`, `DeleteMessage`, `GetQueueAttributes` | Hàng đợi `geolife-jobs` | Event source mapping dùng quyền của role này để đọc và xoá message |
+| `sqs:ChangeMessageVisibility` | Hàng đợi `geolife-jobs` | Worker đặt lại visibility để lần thử sau đến sau 30 / 60 giây |
+| `logs:CreateLogStream`, `logs:PutLogEvents` | Log group của worker | Ghi log |
 
 **Resource-based policy của function** (ai được gọi function):
 
@@ -183,7 +199,7 @@ Nguồn: [`infra/app/api.tf`](../../../infra/app/api.tf).
 | Integration | `AWS_PROXY` tới `invoke_arn` của alias `live`; payload `2.0`; timeout 30 000 ms (tối đa của HTTP API) |
 | Route | Một route `$default`: mọi method, mọi path tới FastAPI, nên path lạ trả `404` đúng contract |
 | Stage | `$default` (URL không có tiền tố stage), `auto_deploy = true` |
-| Throttling | `throttle_rate = 10` request/giây, `throttle_burst = 20`; vượt thì trả `429` mà không gọi Lambda |
+| Throttling | `throttle_rate = 30` request/giây, `throttle_burst = 60`; vượt thì trả `429` mà không gọi Lambda |
 | URL | `https://<api-id>.execute-api.ap-southeast-1.amazonaws.com`; `make aws-url` in ra. Không ghi vào repo |
 
 **Access log** (`/aws/apigateway/geolife-api`, 14 ngày), mỗi request một dòng JSON:
@@ -198,7 +214,30 @@ Nguồn: [`infra/app/api.tf`](../../../infra/app/api.tf).
 | `lambdaRequestId` | `$context.integration.requestId` | Nối sang dòng `platform.report` của function (`canary_check` dùng để biết Lambda version của từng request) |
 | `sourceIp`, `responseLength` | | |
 
-## 8. `app`: data source và local
+## 8. `app`: job bất đồng bộ
+
+Nguồn: [`infra/app/async.tf`](../../../infra/app/async.tf); thiết kế ở [`async_jobs.md`](async_jobs.md).
+
+| Tài nguyên | Cấu hình | Vì sao |
+| --- | --- | --- |
+| DynamoDB `geolife-jobs` | `PAY_PER_REQUEST`, khoá `job_id` (S), TTL theo `expires_at` | Tính tiền theo lần đọc / ghi; job tự xoá sau 7 ngày |
+| SQS `geolife-jobs` | Visibility timeout `6 × worker_timeout` = 720 giây; giữ message 4 ngày; `redrive_policy` sang DLQ với `maxReceiveCount = job_max_receives` (3) | Message không hiện lại trong lúc worker còn chạy; quá 3 lần nhận thì để riêng ra |
+| SQS `geolife-jobs-dlq` | Giữ message 14 ngày | Có thời gian xem lại message lỗi |
+| Function `geolife-worker` | Cùng image với API, `command = ["geolife_api.lambda_handlers.worker"]`; `worker_memory = 2048`, `worker_timeout = 120`; reserved concurrency `-1` (không đặt trước), 0 khi `paused = true`; không `publish`, không alias | Worker luôn chạy model của `@champion`, không đi qua canary |
+| Log group `/aws/lambda/geolife-worker` | Retention `api_log_retention_days`, log JSON | |
+| Event source mapping | Hàng đợi `geolife-jobs` → worker; `batch_size = 1`; `function_response_types = ["ReportBatchItemFailures"]`; `maximum_concurrency = worker_max_concurrency` (10); `enabled = !paused` | Mỗi lần gọi một job; worker báo message nào cần giao lại; trần số job chạy cùng lúc |
+
+**Biến môi trường của worker:**
+
+| Biến | Giá trị |
+| --- | --- |
+| `MODEL_URI` | `s3://<bucket>/models/geolife_home_office/v=<live.model_version>/model`: đổi theo `@champion` mỗi lần `make aws-promote` |
+| `POINTS_URI`, `JOBS_TABLE`, `JOBS_QUEUE_URL` | Như function API |
+| `JOB_MAX_RECEIVES` | `job_max_receives` (3), cùng giá trị với `maxReceiveCount` |
+| `JOB_RETRY_DELAY_S` | `job_retry_delay_s` (30): lần thử thứ n sau lỗi tạm thời chờ n × 30 giây |
+| `JOB_STALE_S` | `worker_timeout + 30` (150): job `running` lâu hơn thì được claim lại |
+
+## 9. `app`: data source và local
 
 | Tên | Giá trị |
 | --- | --- |
@@ -208,7 +247,7 @@ Nguồn: [`infra/app/api.tf`](../../../infra/app/api.tf).
 | `local.points_uri` | `s3://<bucket>/data/serving/v_1` |
 | `local.live_version`, `local.challenger_version`, `local.canary` | Version của hai alias và có chia traffic hay không (mục 6) |
 
-## 9. Biến của `app` và file tfvars
+## 10. Biến của `app` và file tfvars
 
 | Biến | Mặc định | Đặt ở | Ai sửa |
 | --- | --- | --- | --- |
@@ -221,9 +260,14 @@ Nguồn: [`infra/app/api.tf`](../../../infra/app/api.tf).
 | `data_version` | 1 | | |
 | `api_memory` | 2 048 | | |
 | `api_timeout` | 29 | | |
-| `api_reserved_concurrency` | 10 | | |
+| `api_reserved_concurrency` | 30 | | |
 | `api_log_retention_days` | 30 | | |
-| `throttle_rate`, `throttle_burst` | 10, 20 | | |
+| `throttle_rate`, `throttle_burst` | 30, 60 | | |
+| `worker_memory`, `worker_timeout` | 2 048, 120 | | |
+| `worker_max_concurrency` | 10 | | |
+| `job_max_receives` | 3 | | |
+| `job_retry_delay_s` | 30 | | |
+| `job_ttl_days` | 7 | | |
 
 Terraform tự nạp mọi file `*.auto.tfvars(.json)` trong thư mục stack. `models.auto.tfvars.json` và `canary.auto.tfvars` được commit, nên `git log` của hai file này là lịch sử deploy:
 
@@ -239,7 +283,7 @@ Terraform tự nạp mọi file `*.auto.tfvars(.json)` trong thư mục stack. `
 
 `canary_weight = 100` bị từ chối: chuyển hết traffic sang version mới là chốt canary, làm bằng cách đổi alias trên registry rồi `make aws-promote` ([`deploy_strategies.md`](deploy_strategies.md)).
 
-## 10. Output của `app`
+## 11. Output của `app`
 
 | Output | Nội dung | Ai đọc |
 | --- | --- | --- |
@@ -249,8 +293,11 @@ Terraform tự nạp mọi file `*.auto.tfvars(.json)` trong thư mục stack. `
 | `challenger` | `lambda_version`, `model_version` | `canary_check.py` |
 | `published_version` | Version vừa đóng từ `$LATEST` | `promote.py` |
 | `image`, `function_name`, `api_reserved_concurrency` | | `make aws-resume` đọc `api_reserved_concurrency` |
+| `worker_function_name`, `jobs_table` | | |
+| `jobs_queue_url`, `jobs_dlq_url` | URL của hàng đợi và DLQ | `make aws-dlq` |
+| `jobs_mapping_uuid` | UUID của event source mapping | `make aws-pause` / `aws-resume` |
 
-## 11. Ai gọi ai, bằng quyền gì
+## 12. Ai gọi ai, bằng quyền gì
 
 ```mermaid
 flowchart LR
@@ -259,12 +306,15 @@ flowchart LR
   dev(["Máy dev"]) -->|"SigV4, lambda:InvokeFunctionUrl<br/>(quyền IAM của user dev)"| url["Function URL"] --> chal["geolife-api:challenger"]
   fn & chal -->|"execution role geolife-api<br/>GetObject / ListBucket"| s3[("S3 data/serving · models")]
   fn & chal -->|"execution role<br/>PutLogEvents"| logs[("CloudWatch Logs")]
+  fn -->|"execution role geolife-api<br/>PutItem / GetItem / UpdateItem · SendMessage"| jobs[("DynamoDB geolife-jobs · SQS geolife-jobs")]
+  jobs -->|"event source mapping<br/>(quyền SQS của role geolife-worker)"| wk["geolife-worker"]
+  wk -->|"execution role geolife-worker<br/>GetItem / UpdateItem · GetObject · PutLogEvents"| jobs & s3 & logs
   dev -->|"Terraform, aws CLI, publish<br/>(credential của user dev)"| aws["S3 · ECR · Lambda · API Gateway"]
 ```
 
 Không có access key nào trong image hay biến môi trường: function dùng credential tạm của execution role do Lambda cấp.
 
-## 12. Makefile: các lệnh AWS
+## 13. Makefile: các lệnh AWS
 
 | Lệnh | Việc |
 | --- | --- |
@@ -279,6 +329,8 @@ Không có access key nào trong image hay biến môi trường: function dùng
 | `make aws-smoke` | Gọi health, dự đoán, user không tồn tại, `start` sai định dạng, path lạ; kiểm mã trả về |
 | `make aws-call-challenger P=<path> [M=GET]` | Gọi Function URL của alias `challenger`, ký SigV4 bằng `curl --aws-sigv4` và credential của profile |
 | `make aws-canary-check [N=100]` | `scripts/canary_check.py`: N request tuần tự qua HTTP API, thống kê và kiểm điều kiện chốt theo Lambda version |
-| `make aws-pause` | Reserved concurrency về 0 bằng `aws lambda put-function-concurrency` (có hiệu lực ngay), ghi `paused = true` để lần apply sau không bật lại |
-| `make aws-resume` | Ngược lại: `paused = false`, reserved concurrency về `api_reserved_concurrency` |
+| `make aws-job U=<user> [ARGS=...]` | `scripts/run_job.py`: gửi một job qua HTTP API, poll tới khi xong, in thời gian chờ / chạy, so với response sync |
+| `make aws-dlq` | Số message đang hiện / đang xử lý của hàng đợi job và DLQ |
+| `make aws-pause` | Reserved concurrency của hai function về 0 bằng `aws lambda put-function-concurrency` và tắt event source mapping (có hiệu lực ngay), ghi `paused = true` để lần apply sau không bật lại |
+| `make aws-resume` | Ngược lại: `paused = false`, reserved concurrency của API về `api_reserved_concurrency`, worker bỏ reserved concurrency, bật event source mapping |
 | `make tf-init / tf-plan / tf-apply / tf-output S=<stack>` | Terraform cho một stack; `tf-init` truyền tên bucket state (trừ `bootstrap`) |

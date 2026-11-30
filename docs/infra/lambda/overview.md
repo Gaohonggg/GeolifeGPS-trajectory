@@ -1,12 +1,13 @@
 # Hạ tầng AWS Lambda: tổng quan
 
-API dự đoán home / office (`docs/openapi.yaml`) chạy trên AWS Lambda sau API Gateway. Mỗi request đọc điểm GPS của một user từ S3 và chạy một model version đã phát hành từ registry. Trang này vẽ các thành phần, nói mỗi thành phần làm gì và các luồng chính; chi tiết nằm ở các trang khác trong thư mục này.
+API dự đoán home / office (`docs/openapi.yaml`) chạy trên AWS Lambda sau API Gateway. Mỗi request đọc điểm GPS của một user từ S3 và chạy một model version đã phát hành từ registry. Ngoài endpoint sync, API nhận job bất đồng bộ: job đi qua hàng đợi SQS tới một function worker, trạng thái và kết quả lưu trong DynamoDB. Trang này vẽ các thành phần, nói mỗi thành phần làm gì và các luồng chính; chi tiết nằm ở các trang khác trong thư mục này.
 
 | Trang | Nội dung |
 | --- | --- |
 | **overview.md** (trang này) | Kiến trúc, thành phần, các quyết định chính, chi phí, lệnh theo vòng đời |
 | [`config_relation.md`](config_relation.md) | Giá trị cấu hình của từng stack Terraform: tài nguyên, biến, quyền, output, lệnh `make` |
 | [`request_flow.md`](request_flow.md) | Một request đi qua API Gateway, Lambda, handler, FastAPI: từng khâu nhận gì, trả gì |
+| [`async_jobs.md`](async_jobs.md) | Job bất đồng bộ: SQS, worker, DynamoDB; trạng thái job, thử lại, DLQ, chống xử lý trùng |
 | [`serving_data.md`](serving_data.md) | Dữ liệu điểm cho API: bố cục mỗi user một file parquet trên S3, cách dựng, cách đọc |
 | [`deployment.md`](deployment.md) | Phát hành code và model: Lambda version, alias, `make aws-promote` |
 | [`deploy_strategies.md`](deploy_strategies.md) | Blue-green, canary, shadow; runbook canary trên Lambda alias và kết quả đo |
@@ -56,6 +57,14 @@ flowchart LR
   s3 -.->|"model: lúc init<br/>điểm của user: mỗi request"| fn
   fn --> cw[("CloudWatch Logs<br/>function · access log")]
   apigw --> cw
+
+  fn -->|"job: PutItem / GetItem"| ddb[("DynamoDB<br/>geolife-jobs")]
+  fn -->|"SendMessage"| sqs[["SQS geolife-jobs"]]
+  sqs -->|"event source mapping<br/>tối đa 10 cùng lúc"| worker["Lambda function geolife-worker<br/>model của @champion"]
+  sqs -.->|"quá 3 lần nhận"| dlq[["SQS geolife-jobs-dlq"]]
+  worker -->|"claim / kết quả"| ddb
+  s3 -.-> worker
+  worker --> cw
 ```
 
 Trạng thái trong sơ đồ là trạng thái đang deploy: alias `live` chạy registry v1 và chia 20% request sang registry v3 (canary), alias `challenger` trỏ vào registry v3.
@@ -64,8 +73,11 @@ Trạng thái trong sơ đồ là trạng thái đang deploy: alias `live` chạ
 
 | Thành phần | Làm gì | Tạo bởi |
 | --- | --- | --- |
-| **API Gateway HTTP API** | URL HTTPS công khai; throttling 10 request/giây (burst 20); access log; chuyển mọi request tới alias `live` dưới dạng event JSON (payload v2) | Stack `app`, `api.tf` |
-| **Function `geolife-api`** | Chạy image của API (arm64, 2 048 MB, timeout 29 giây). Trần 10 request chạy cùng lúc (reserved concurrency) | Stack `app`, `function.tf` |
+| **API Gateway HTTP API** | URL HTTPS công khai; throttling 30 request/giây (burst 60); access log; chuyển mọi request tới alias `live` dưới dạng event JSON (payload v2) | Stack `app`, `api.tf` |
+| **Function `geolife-api`** | Chạy image của API (arm64, 2 048 MB, timeout 29 giây). Trần 30 request chạy cùng lúc (reserved concurrency) | Stack `app`, `function.tf` |
+| **Function `geolife-worker`** | Cùng image, handler `worker`: chạy job từ hàng đợi bằng model của `@champion` (2 048 MB, timeout 120 giây, tối đa 10 job cùng lúc). Không có alias | Stack `app`, `async.tf` |
+| **SQS `geolife-jobs` + DLQ `geolife-jobs-dlq`** | Hàng đợi job; message nhận quá 3 lần chuyển vào DLQ (giữ 14 ngày) | Stack `app`, `async.tf` |
+| **DynamoDB `geolife-jobs`** | Trạng thái và kết quả của job theo `job_id`; on-demand; TTL 7 ngày | Stack `app`, `async.tf` |
 | **Lambda version** | Bản chụp bất biến của function: một image (theo digest) và một `MODEL_URI` (một registry version). Đánh số tăng dần, không sửa, không xoá | Lambda đóng mỗi khi cấu hình của function đổi (`publish = true`) |
 | **Alias `live`** | Tên mà API Gateway gọi. Trỏ vào Lambda version của `@champion`; khi có `@challenger`, chia `canary_weight` % số lần gọi sang version của nó | Stack `app`; version do `make aws-promote` chọn |
 | **Alias `challenger` + Function URL** | Trỏ vào Lambda version của `@challenger` (không có thì trùng `live`). Function URL dùng `AWS_IAM`: chỉ request ký SigV4 bằng credential trong tài khoản mới gọi được | Stack `app` |
@@ -73,7 +85,7 @@ Trạng thái trong sơ đồ là trạng thái đang deploy: alias `live` chạ
 | **S3 `models/<model>/v=<n>/`** | Bản sao bất biến của registry version n (thư mục MLflow model, có code thuật toán) + `manifest.json`. Function nạp model từ đây, không gọi Databricks | `geolife.publish`, tự chạy trong `make aws-promote` |
 | **S3 `data/serving/v_1/`** | Điểm GPS, mỗi user một file parquet sort theo thời gian + `manifest.json` | `make aws-export-points` |
 | **Registry trên Databricks** | Nơi đăng ký model version; alias `@champion` / `@challenger` quyết định version nào được deploy | Notebook tuning |
-| **CloudWatch Logs** | `/aws/lambda/geolife-api` (log JSON của function, 30 ngày) và `/aws/apigateway/geolife-api` (access log, 14 ngày); metric của Lambda tách theo `ExecutedVersion` | Stack `app` |
+| **CloudWatch Logs** | `/aws/lambda/geolife-api`, `/aws/lambda/geolife-worker` (log JSON của function, 30 ngày) và `/aws/apigateway/geolife-api` (access log, 14 ngày); metric của Lambda tách theo `ExecutedVersion` | Stack `app` |
 | **Bucket state, ECR, budget** | Terraform state; kho image; email khi chi phí tháng vượt 50% / 100% của 20 USD | Stack `bootstrap`, `foundation` |
 
 Không có VPC, load balancer, database hay thành phần nào chạy theo giờ: khi không có request, hệ thống chỉ tốn tiền lưu trữ.
@@ -82,11 +94,12 @@ Không có VPC, load balancer, database hay thành phần nào chạy theo giờ
 
 | Thư mục / file | Vai trò | Chạy ở đâu |
 | --- | --- | --- |
-| `src/geolife_api/` | App FastAPI (`main`, `service`, `schemas`, `errors`), nạp model (`model`), nguồn điểm (`points.S3PointStore`), handler Lambda (`lambda_handlers`), dựng dữ liệu điểm (`export_points`) | Trong image trên Lambda; `make api` ở local |
+| `src/geolife_api/` | App FastAPI (`main`, `service`, `schemas`, `errors`), nạp model (`model`), nguồn điểm (`points.S3PointStore`), bảng và hàng đợi job (`jobs`), worker của job (`worker`), handler Lambda `api` / `worker` (`lambda_handlers`), dựng dữ liệu điểm (`export_points`) | Trong image trên Lambda; `make api` ở local (không có job) |
 | `src/geolife/` | Code thuật toán; `register` (đăng ký vào registry), `publish` (sao sang S3) | Máy dev. Code thuật toán lên Lambda bên trong thư mục MLflow model, không nằm trong image |
 | `docker/api.Dockerfile` | Image của API | `make aws-build` / `aws-push` |
 | `scripts/promote.py` | Đọc alias registry, phát hành lên S3, chọn Lambda version cho alias `live` / `challenger` | Máy dev |
 | `scripts/canary_check.py` | Gửi request qua HTTP API, thống kê theo Lambda version, kiểm điều kiện chốt canary | Máy dev |
+| `scripts/run_job.py` | Gửi một job, poll tới khi xong, in các mốc thời gian, so với response sync | Máy dev (`make aws-job`) |
 | `scripts/measure_lambda_memory.py`, `measure_lambda_latency.py` | Đo RAM của image dưới giới hạn của function; đo cold start và thời gian request trên Lambda | Máy dev |
 | `infra/bootstrap`, `infra/foundation`, `infra/app` | Ba stack Terraform | Máy dev |
 | `Makefile` | Lối vào của mọi lệnh: `make <lệnh>` cho local, `make aws-*` / `make tf-*` cho AWS | Máy dev |
@@ -97,7 +110,7 @@ Không có VPC, load balancer, database hay thành phần nào chạy theo giờ
 flowchart TB
   b["bootstrap<br/>bucket tfstate"]
   f["foundation<br/>S3 artifacts · ECR · budget"]
-  a["app<br/>function · alias live / challenger<br/>Function URL · HTTP API · log group"]
+  a["app<br/>function API · alias live / challenger<br/>Function URL · HTTP API · log group<br/>SQS · DynamoDB · function worker"]
   b -->|"giữ state của"| f & a
   f -->|"output: bucket, ECR"| a
 ```
@@ -106,7 +119,7 @@ flowchart TB
 | --- | --- | --- |
 | `bootstrap` | ~0 | Tạo một lần; state ở local |
 | `foundation` | Lưu trữ S3 / ECR | Luôn bật |
-| `app` | Theo request (Lambda, API Gateway) và theo dung lượng log | Luôn bật; không phải dựng / huỷ mỗi phiên |
+| `app` | Theo request (Lambda, API Gateway, SQS, DynamoDB) và theo dung lượng log | Luôn bật; không phải dựng / huỷ mỗi phiên |
 
 ## 5. Các luồng chính
 
@@ -118,6 +131,14 @@ Client ─► API Gateway (throttling) ─► alias live ─► chọn Lambda ve
       ─► handler ─► FastAPI ─► đọc file parquet của user trên S3 ─► model ─► JSON
 ```
 
+**Job bất đồng bộ** ([`async_jobs.md`](async_jobs.md)):
+
+```
+Client ─► POST /v1/users/{id}/prediction-jobs ─► alias live ─► DynamoDB (queued) + SQS ─► 202 + job_id
+SQS ─► event source mapping ─► worker (model của @champion) ─► DynamoDB (succeeded / failed)
+Client ─► GET /v1/jobs/{id} ─► alias live ─► DynamoDB
+```
+
 **Phát hành** ([`deployment.md`](deployment.md)):
 
 ```
@@ -127,7 +148,7 @@ model mới: gắn alias trên registry ─► make aws-promote        (phát h�
 
 **Canary** ([`deploy_strategies.md`](deploy_strategies.md)): gắn `@challenger` → `make aws-promote` → alias `live` chia `canary_weight` % sang version mới → `make aws-canary-check` → chốt (`@challenger` lên `@champion`) hoặc huỷ (xoá `@challenger`), rồi `make aws-promote`.
 
-**Tạm dừng:** `make aws-pause` đặt reserved concurrency của function về 0, mọi request nhận `503` ngay; `make aws-resume` bật lại.
+**Tạm dừng:** `make aws-pause` đặt reserved concurrency của hai function về 0 và tắt event source mapping: mọi request nhận `503` ngay, job đã gửi nằm lại trên hàng đợi; `make aws-resume` bật lại.
 
 ## 6. Các quyết định chính
 
@@ -139,6 +160,7 @@ model mới: gắn alias trên registry ─► make aws-promote        (phát h�
 | Chạy FastAPI | Mangum + `awslambdaric` | Lambda Web Adapter, base image của AWS | Handler Python tường minh, cùng app FastAPI ở local và trên Lambda; image ở local và trên AWS giống nhau |
 | Deploy model | Lambda version bất biến + alias, trọng số canary đặt bằng biến Terraform | CodeDeploy | Thấy rõ cơ chế, dừng quan sát bao lâu tuỳ ý, rollback là dán lại alias lên version cũ |
 | RAM | 2 048 MB | 1 769 / 3 008 MB | Request lớn nhất dùng 1,5 GB; thêm RAM không làm request hay pha init nhanh hơn ([`sizing.md`](sizing.md)) |
+| Async | SQS + worker Lambda + DynamoDB | Lambda async invoke, Step Functions, job trên S3 | Thấy được hàng đợi, số lần thử, DLQ; ghi có điều kiện của DynamoDB chặn xử lý trùng; khi rảnh chỉ tốn các lần long polling rỗng của SQS ([`async_jobs.md`](async_jobs.md)) |
 
 ## 7. Chi phí
 
@@ -148,10 +170,11 @@ model mới: gắn alias trên registry ─► make aws-promote        (phát h�
 | --- | --- | --- |
 | Lambda arm64 | ~0,0000134 USD/GB-giây + 0,2 USD/triệu request; pha init cũng tính | Request của user trung vị (2 GB × ~0,3 giây) ≈ 0,000008 USD; của user lớn nhất (2 GB × ~4,5 giây) ≈ 0,00012 USD |
 | API Gateway HTTP API | ~1–1,3 USD/triệu request | |
+| SQS, DynamoDB on-demand | ~0,4 USD/triệu request SQS; ~1,4 USD/triệu lần ghi, ~0,3 USD/triệu lần đọc DynamoDB | Một job ≈ 3 request SQS (gửi, nhận, xoá; long polling khi rảnh cũng tính) + 3 lần ghi, vài lần đọc DynamoDB |
 | CloudWatch Logs | ~0,7 USD/GB ghi vào | |
 | S3, ECR | ~0,025 USD/GB/tháng; ~0,1 USD/GB/tháng | Dữ liệu điểm ~0,63 GB, model, vài image |
 
-**Trần chi phí khi URL bị gọi liên tục:** reserved concurrency 10 × 2 GB × 3 600 giây ≈ 1 USD/giờ. Budget 20 USD/tháng ở `foundation` gửi email ở 50% và 100%.
+**Trần chi phí khi URL bị gọi liên tục:** reserved concurrency 30 × 2 GB × 3 600 giây ≈ 2,9 USD/giờ cho function API, cộng 10 worker × 2 GB × 3 600 giây ≈ 1 USD/giờ khi job dồn liên tục (giá arm64 ~0,0000133 USD/GB-giây). Chi phí chỉ phát sinh khi có request: trần chỉ là mức tối đa. Budget 20 USD/tháng ở `foundation` gửi email ở 50% và 100%.
 
 Bẫy chi phí đã chặn trong cấu hình:
 
@@ -168,6 +191,6 @@ Bẫy chi phí đã chặn trong cấu hình:
 | Có model mới / đổi alias trên registry | `make aws-promote` |
 | Đổi RAM, timeout, biến môi trường | Sửa `variables.tf` → `make aws-promote` |
 | Đổi tỉ lệ canary, throttling, reserved concurrency | Sửa tfvars / biến → `make aws-deploy` |
-| Kiểm tra | `make aws-smoke`; `API_URL=$(make -s aws-url) uv run pytest -m integration`; `make aws-canary-check` |
+| Kiểm tra | `make aws-smoke`; `API_URL=$(make -s aws-url) uv run pytest -m integration`; `make aws-canary-check`; `make aws-job U=83`; `make aws-dlq` |
 | Gọi thẳng version mới | `make aws-call-challenger P=/v1/users/5/predictions` |
 | Chặn mọi request / bật lại | `make aws-pause` / `make aws-resume` |

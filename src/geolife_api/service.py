@@ -1,4 +1,4 @@
-"""Logic endpoint dự đoán, không phụ thuộc HTTP."""
+"""Logic dự đoán, không phụ thuộc HTTP; endpoint sync và worker của job dùng chung."""
 from __future__ import annotations
 
 import logging
@@ -55,13 +55,25 @@ def _iso(ts: pd.Timestamp) -> str:
     return ts.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def check_request(store: PointStore, user_id: int, start: str | None = None,
+                  end: str | None = None) -> tuple[datetime | None, datetime | None]:
+    """Kiểm tham số và user tồn tại, trước khi đọc điểm; trả [start, end) đã đổi sang UTC."""
+    start_t, end_t = parse_time("start", start), parse_time("end", end)
+    check_time_range(start_t, end_t)
+    try:
+        exists = store.user_exists(user_id)
+    except DataUnavailable:
+        log.exception("point data unavailable for user %s", user_id)
+        raise ApiError(503, "data_unavailable", "point data is unavailable") from None
+    if not exists:
+        raise ApiError(404, "user_not_found", f"user {user_id} not found")
+    return start_t, end_t
+
+
 def predict_user(store: PointStore, model: LoadedModel, user_id: int,
                  start: str | None = None, end: str | None = None) -> dict:
-    start, end = parse_time("start", start), parse_time("end", end)
-    check_time_range(start, end)
+    start, end = check_request(store, user_id, start, end)
     try:
-        if not store.user_exists(user_id):
-            raise ApiError(404, "user_not_found", f"user {user_id} not found")
         points = store.fetch_points(user_id, start, end)
     except DataUnavailable:
         log.exception("point data unavailable for user %s", user_id)

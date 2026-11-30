@@ -24,3 +24,10 @@ output "challenger" {
 
 # make aws-call-challenger ký request tới URL này bằng SigV4; kết thúc bằng "/" như invoke_url.
 output "challenger_url" { value = trimsuffix(aws_lambda_function_url.challenger.function_url, "/") }
+
+output "worker_function_name" { value = aws_lambda_function.worker.function_name }
+output "jobs_table" { value = aws_dynamodb_table.jobs.name }
+output "jobs_queue_url" { value = aws_sqs_queue.jobs.url }
+output "jobs_dlq_url" { value = aws_sqs_queue.jobs_dlq.url }
+# make aws-pause / aws-resume tắt / bật event source mapping theo UUID này.
+output "jobs_mapping_uuid" { value = aws_lambda_event_source_mapping.jobs.uuid }

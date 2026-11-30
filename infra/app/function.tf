@@ -1,4 +1,4 @@
-# Function API, alias live và challenger.
+# Function API, alias live và challenger; quyền đọc artifacts dùng chung với worker (async.tf).
 # publish = true: mỗi lần cấu hình làm việc ($LATEST) đổi image hoặc MODEL_URI, Lambda đóng một version mới, bất biến.
 # Không alias nào trỏ vào $LATEST; hai alias trỏ vào version ghi trong models.auto.tfvars.json.
 
@@ -14,35 +14,53 @@ resource "aws_iam_role" "api" {
   })
 }
 
-# Đọc điểm và model. Không quyền ghi vào bucket.
+# Đọc điểm và model; function API và worker dùng chung. Không quyền ghi vào bucket.
 # s3:ListBucket trên hai prefix: thiếu quyền này, S3 trả 403 cho object không tồn tại thay vì 404,
 # nên không phân biệt được user không tồn tại với lỗi quyền; MLflow cũng liệt kê thư mục model khi tải.
+locals {
+  read_artifacts = [
+    {
+      Effect = "Allow"
+      Action = "s3:GetObject"
+      Resource = [
+        "${local.foundation.artifacts_bucket_arn}/data/serving/*",
+        "${local.foundation.artifacts_bucket_arn}/${local.model_prefix}/*",
+      ]
+    },
+    {
+      Effect    = "Allow"
+      Action    = "s3:ListBucket"
+      Resource  = local.foundation.artifacts_bucket_arn
+      Condition = { StringLike = { "s3:prefix" = ["data/serving/*", "${local.model_prefix}/*"] } }
+    },
+  ]
+}
+
+# Ngoài đọc artifacts: ghi / đọc job (UpdateItem để đánh dấu failed khi không gửi được message) và gửi message.
 resource "aws_iam_role_policy" "api" {
-  name = "read-artifacts"
+  name = "api"
   role = aws_iam_role.api.id
+  # Khi tên policy đổi: tạo policy mới trước khi xoá policy cũ, để function không mất quyền giữa hai bước.
+  lifecycle { create_before_destroy = true }
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat(local.read_artifacts, [
       {
-        Effect = "Allow"
-        Action = "s3:GetObject"
-        Resource = [
-          "${local.foundation.artifacts_bucket_arn}/data/serving/*",
-          "${local.foundation.artifacts_bucket_arn}/${local.model_prefix}/*",
-        ]
+        Effect   = "Allow"
+        Action   = ["dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:UpdateItem"]
+        Resource = aws_dynamodb_table.jobs.arn
       },
       {
-        Effect    = "Allow"
-        Action    = "s3:ListBucket"
-        Resource  = local.foundation.artifacts_bucket_arn
-        Condition = { StringLike = { "s3:prefix" = ["data/serving/*", "${local.model_prefix}/*"] } }
+        Effect   = "Allow"
+        Action   = "sqs:SendMessage"
+        Resource = aws_sqs_queue.jobs.arn
       },
       {
         Effect   = "Allow"
         Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
         Resource = "${aws_cloudwatch_log_group.api.arn}:*"
       },
-    ]
+    ])
   })
 }
 
@@ -71,8 +89,11 @@ resource "aws_lambda_function" "api" {
 
   environment {
     variables = {
-      MODEL_URI  = "s3://${local.bucket}/${local.model_prefix}/v=${var.latest_model_version}/model"
-      POINTS_URI = local.points_uri
+      MODEL_URI      = "s3://${local.bucket}/${local.model_prefix}/v=${var.latest_model_version}/model"
+      POINTS_URI     = local.points_uri
+      JOBS_TABLE     = aws_dynamodb_table.jobs.name
+      JOBS_QUEUE_URL = aws_sqs_queue.jobs.url
+      JOB_TTL_DAYS   = tostring(var.job_ttl_days)
     }
   }
 

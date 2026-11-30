@@ -173,4 +173,4 @@ def test_load_failing_after_init_answers_503_then_next_request_reloads(lambda_en
 
 def test_unknown_attribute():
     with pytest.raises(AttributeError):
-        lambda_handlers.worker
+        lambda_handlers.nope

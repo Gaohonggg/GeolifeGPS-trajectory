@@ -283,15 +283,15 @@ Stage tên `$default` cho URL không có tiền tố stage: `https://<api-id>.ex
 
 **Vì sao cần.** URL của HTTP API là công khai (HTTP API không lọc theo IP). Throttling giới hạn số request tới được Lambda, tức giới hạn chi phí khi URL bị gọi tràn.
 
-**Ví dụ.** `rate = 10`, `burst = 20`, xô đầy. Một script bắn 50 request cùng lúc: 20 request đầu qua, 30 request còn lại nhận `429`. Sau đó mỗi giây thêm 10 request qua được.
+**Ví dụ.** `rate = 30`, `burst = 60`, xô đầy. Một script bắn 100 request cùng lúc: 60 request đầu qua, 40 request còn lại nhận `429`. Sau đó mỗi giây thêm 30 request qua được.
 
-**Dự án dùng thế nào.** Stage `$default`: `throttle_rate = 10`, `throttle_burst = 20` (biến Terraform, nâng lên khi load test). Mỗi tài khoản còn một giới hạn chung cho mọi API trong region, cao hơn nhiều so với giá trị này.
+**Dự án dùng thế nào.** Stage `$default`: `throttle_rate = 30`, `throttle_burst = 60` (biến Terraform). Mỗi tài khoản còn một giới hạn chung cho mọi API trong region, cao hơn nhiều so với giá trị này.
 
 ## 12. Reserved concurrency
 
 **Là gì.** Concurrency là số environment đang xử lý request cùng lúc. Tài khoản có một hạn mức chung cho cả region (tài khoản này: 1 000). Reserved concurrency của một function vừa **giữ chỗ** (function khác không lấy được phần đó) vừa là **trần** (function không vượt quá).
 
-Ước lượng concurrency cần: **concurrency ≈ số request mỗi giây × thời gian một request**. Ví dụ request của user 153 mất khoảng 4,5 giây; trần 10 thì chịu được khoảng 2 request user 153 mỗi giây.
+Ước lượng concurrency cần: **concurrency ≈ số request mỗi giây × thời gian một request**. Ví dụ request của user 153 mất khoảng 4,5 giây; trần 30 thì chịu được khoảng 6–7 request user 153 mỗi giây, trong khi user trung vị (~0,4 giây) cần chưa tới 15 environment cho 30 request mỗi giây. Vì vậy với user nặng, request bị chặn ở reserved concurrency (`503`) trước khi chạm throttling (`429`).
 
 **Vì sao cần.** Throttling của stage giới hạn số request mỗi giây, nhưng request dài vẫn có thể chồng lên nhau. Reserved concurrency giới hạn số environment chạy cùng lúc, tức trần GB-giây bị tính tiền mỗi giây. Request vượt trần bị Lambda từ chối ngay, không chạy code.
 
@@ -301,7 +301,7 @@ Trần tính chung cho mọi version của function: khi đang canary, environme
 
 **Dự án dùng thế nào.**
 
-- `api_reserved_concurrency = 10`.
+- `api_reserved_concurrency = 30`.
 - `make aws-pause` đặt về 0 bằng `aws lambda put-function-concurrency` (có hiệu lực ngay), đồng thời ghi `paused = true` vào `infra/app/pause.auto.tfvars` (không commit) để lần `terraform apply` sau không bật lại. `make aws-resume` làm ngược lại.
 
 ## 13. Đọc log của function

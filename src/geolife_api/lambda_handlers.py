@@ -1,4 +1,4 @@
-"""Handler của AWS Lambda cho API.
+"""Handler của AWS Lambda: `api` cho API, `worker` cho job dự đoán bất đồng bộ.
 
 Lambda không nhận HTTP. API Gateway (HTTP API) đóng gói request thành event JSON (payload v2) và gọi function; Lambda
 giao event cho `api(event, context)`. Mangum đổi event thành request ASGI cho app FastAPI rồi đổi response thành dict
@@ -18,6 +18,10 @@ Pha init của function on-demand có trần 10 giây; quá trần thì Lambda b
   request sau chờ lần nạp mới.
 
 Response đầu tiên của mỗi environment có header `X-Cold-Start: 1` để phía client tách request có cold start khi đo.
+
+Function worker dùng cùng image với `image_config.command = geolife_api.lambda_handlers.worker`. Event source mapping
+của Lambda đọc hàng đợi SQS và gọi `worker` với các record (`geolife_api.worker`). Pha init nạp model theo cùng cách;
+job đầu tiên chờ model nếu pha init hết hạn trước khi nạp xong.
 """
 from __future__ import annotations
 
@@ -36,7 +40,7 @@ from mangum import Mangum
 from . import model as model_lib
 from .config import Settings
 from .main import State, create_app
-from .points import S3PointStore
+from .worker import Worker, WorkerConfig
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +71,10 @@ class ModelLoader:
     def wait(self, timeout: float) -> bool:
         """Chờ tối đa `timeout` giây; True nếu đã nạp xong (thành công hoặc lỗi)."""
         return self._done.wait(max(timeout, 0.0))
+
+    def loaded(self) -> bool:
+        """Đã nạp xong và không lỗi."""
+        return self._done.is_set() and self._error is None
 
     def get(self) -> model_lib.LoadedModel:
         """Chờ tới khi nạp xong. Nạp lỗi thì bắt đầu nạp lại ở nền rồi raise lỗi đó."""
@@ -114,20 +122,33 @@ def _take_model(state: State, loader: ModelLoader) -> bool:
     return True
 
 
-def _init() -> Handler:
+def make_worker_handler(worker: Worker) -> Handler:
+    def handler(event: dict, context) -> dict:
+        return worker.handle(event)
+
+    return handler
+
+
+def _init(name: str) -> Handler:
     t0 = time.perf_counter()
     logging.getLogger().setLevel(logging.INFO)
     s = Settings()
     loader = ModelLoader(s.model_uri)
-    # dựng nguồn điểm và app trong lúc thread nền nạp model
-    state = State(S3PointStore(s.points_uri))
-    handler = make_handler(create_app(state=state, settings=s), loader)
-    ready = loader.wait(s.init_budget_s - (time.perf_counter() - _IMPORT_START))
-    if ready:
+    # dựng nguồn điểm, bảng job và handler trong lúc thread nền nạp model
+    state = State.from_settings(s)
+    if name == "api":
+        handler = make_handler(create_app(state=state, settings=s), loader)
+    else:
+        if state.jobs is None or state.queue is None:
+            raise RuntimeError("worker needs JOBS_TABLE and JOBS_QUEUE_URL")
+        config = WorkerConfig(max_receives=s.job_max_receives, retry_delay_s=s.job_retry_delay_s,
+                              stale_s=s.job_stale_s)
+        handler = make_worker_handler(Worker(state.store, state.jobs, state.queue, loader.get, config))
+    if loader.wait(s.init_budget_s - (time.perf_counter() - _IMPORT_START)) and name == "api":
         _take_model(state, loader)
     timings = {"importS": round(t0 - _IMPORT_START, 3), "initS": round(time.perf_counter() - _IMPORT_START, 3),
-               "modelReady": state.model is not None}
-    log.info("init done for %s: import %.2fs, init %.2fs, model ready %s", s.model_uri, *timings.values(),
+               "modelReady": loader.loaded()}
+    log.info("%s init done for %s: import %.2fs, init %.2fs, model ready %s", name, s.model_uri, *timings.values(),
              extra=timings)
     return handler
 
@@ -138,8 +159,8 @@ _handlers: dict[str, Handler] = {}
 def __getattr__(name: str) -> Handler:
     # Dựng handler khi được lấy lần đầu (pha init trên Lambda), không phải lúc import,
     # để test import được module mà không nạp model
-    if name != "api":
+    if name not in ("api", "worker"):
         raise AttributeError(name)
     if name not in _handlers:
-        _handlers[name] = _init()
+        _handlers[name] = _init(name)
     return _handlers[name]

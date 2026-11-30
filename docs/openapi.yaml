@@ -10,6 +10,10 @@ info:
     Suy ra home và office của một user kèm confidence. Client chỉ gửi `userId`; server lấy điểm GPS của user đó từ nguồn dữ liệu
     (`POST /users/{userId}/predictions`).
 
+    **Sync và async.** `POST /users/{userId}/predictions` chạy model trong request và trả kết quả; request quá 30 giây
+    bị cổng HTTP cắt. `POST /users/{userId}/prediction-jobs` chỉ nhận job và trả `202`; model chạy ở worker, client
+    đọc kết quả bằng `GET /jobs/{jobId}`. Hai đường cho cùng kết quả trên cùng model version.
+
     Quy ước:
     - Thời gian theo ISO 8601, có offset (`2008-10-23T02:53:04Z`).
     - Toạ độ WGS84, độ thập phân.
@@ -122,6 +126,106 @@ paths:
           $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/Unavailable"
+
+  /users/{userId}/prediction-jobs:
+    post:
+      summary: Gửi một job dự đoán chạy bất đồng bộ
+      operationId: submitPredictionJob
+      description: |
+        Cùng tham số và cùng kết quả với `POST /users/{userId}/predictions`, nhưng server không chạy model trong request:
+        server kiểm tham số và user, ghi job vào hàng đợi rồi trả `202` ngay. Client đọc kết quả bằng
+        `GET /jobs/{jobId}` (đường dẫn có trong header `Location`) cho tới khi `status` là `succeeded` hoặc `failed`.
+        Lỗi của request (`400`, `404 user_not_found`) trả ngay, không tạo job. `no_points` chỉ biết được khi chạy,
+        nên job đó kết thúc ở `failed` với `error.code = no_points`.
+
+        Job chạy model của version đang là `@champion`; trong lúc canary, endpoint sync có thể trả kết quả của
+        version mới, còn job thì không. Trường `result.model` cho biết model đã chạy.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/UserId"
+        - name: start
+          in: query
+          description: Chỉ lấy điểm từ thời điểm này
+          schema:
+            type: string
+            format: date-time
+        - name: end
+          in: query
+          description: Chỉ lấy điểm trước thời điểm này
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "202":
+          description: Đã nhận job, chưa chạy
+          headers:
+            Location:
+              description: Đường dẫn để đọc job, `/v1/jobs/{jobId}`
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+              example:
+                job_id: 3f6c1b0e-8a3d-4c41-9a51-6f0d2a7e9b12
+                status: queued
+                user_id: 5
+                created_at: "2026-11-27T03:00:00.123Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/UserNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/JobsUnavailable"
+
+  /jobs/{jobId}:
+    get:
+      summary: Đọc trạng thái và kết quả của một job
+      operationId: getPredictionJob
+      description: |
+        `status` đi theo `queued` → `running` → `succeeded` | `failed`. Lỗi tạm thời khi chạy (đọc dữ liệu, nạp model)
+        được thử lại; trong lúc chờ lần thử sau, job quay về `queued` và `attempts` tăng dần. Hết số lần thử thì
+        job `failed`. Job được giữ 7 ngày kể từ lúc gửi, sau đó trả `404`.
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/JobId"
+      responses:
+        "200":
+          description: Job đang chờ, đang chạy hoặc đã xong
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+              examples:
+                succeeded:
+                  $ref: "#/components/examples/JobSucceeded"
+                failed:
+                  $ref: "#/components/examples/JobFailed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/JobNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/JobsUnavailable"
 
 components:
   securitySchemes:
@@ -268,21 +372,71 @@ components:
                   format: date-time
         - $ref: "#/components/schemas/Prediction"
 
+    JobId:
+      type: string
+      format: uuid
+      example: 3f6c1b0e-8a3d-4c41-9a51-6f0d2a7e9b12
+
+    Job:
+      type: object
+      description: |
+        Một job dự đoán. Trường chưa có giá trị thì không có trong response (vd. `started_at` khi còn `queued`).
+        `result` chỉ có khi `succeeded`, `error` chỉ có khi `failed`.
+      required: [job_id, status, user_id, created_at, attempts]
+      properties:
+        job_id:
+          $ref: "#/components/schemas/JobId"
+        status:
+          type: string
+          enum: [queued, running, succeeded, failed]
+        user_id:
+          $ref: "#/components/schemas/UserId"
+        start:
+          type: string
+          format: date-time
+          description: Tham số `start` của request gửi job
+        end:
+          type: string
+          format: date-time
+          description: Tham số `end` của request gửi job
+        created_at:
+          type: string
+          format: date-time
+          description: Lúc server nhận job
+        started_at:
+          type: string
+          format: date-time
+          description: Lúc lần chạy gần nhất bắt đầu
+        finished_at:
+          type: string
+          format: date-time
+        attempts:
+          type: integer
+          minimum: 0
+          description: Số lần đã bắt đầu chạy
+        result:
+          $ref: "#/components/schemas/UserPrediction"
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+
+    ErrorDetail:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum: [invalid_request, invalid_time_range, unauthorized, forbidden, user_not_found, no_points,
+                 job_not_found, model_unavailable, data_unavailable, jobs_unavailable, internal_error]
+        message:
+          type: string
+          description: Mô tả cho người đọc; client chỉ nên rẽ nhánh theo `code`
+
     Error:
       type: object
       required: [error]
       properties:
         error:
-          type: object
-          required: [code, message]
-          properties:
-            code:
-              type: string
-              enum: [invalid_request, invalid_time_range, unauthorized, forbidden, user_not_found, no_points,
-                     model_unavailable, data_unavailable, internal_error]
-            message:
-              type: string
-              description: Mô tả cho người đọc; client chỉ nên rẽ nhánh theo `code`
+          $ref: "#/components/schemas/ErrorDetail"
 
   responses:
     BadRequest:
@@ -329,6 +483,37 @@ components:
             noPoints:
               value:
                 error: { code: no_points, message: "user 5 has no points between 2010-01-01T00:00:00Z and 2010-02-01T00:00:00Z" }
+    UserNotFound:
+      description: User không có trong dữ liệu
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: { code: user_not_found, message: "user 999 not found" }
+    JobNotFound:
+      description: Không có job với `jobId` này, hoặc job đã quá 7 ngày
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: { code: job_not_found, message: "job 3f6c1b0e-8a3d-4c41-9a51-6f0d2a7e9b12 not found" }
+    JobsUnavailable:
+      description: |
+        Không ghi / đọc được hàng đợi hoặc bảng job (`jobs_unavailable`), hoặc không đọc được nguồn dữ liệu khi kiểm user
+        (`data_unavailable`); thử lại sau
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            jobsDown:
+              value:
+                error: { code: jobs_unavailable, message: "job queue is unavailable" }
+            dataDown:
+              value:
+                error: { code: data_unavailable, message: "point data is unavailable" }
     Unavailable:
       description: Model chưa nạp xong (`model_unavailable`) hoặc không đọc được nguồn dữ liệu (`data_unavailable`); thử lại sau
       content:
@@ -392,3 +577,49 @@ components:
           abstain_reason: no_night_stay
         office:
           abstain_reason: insufficient_workdays
+    JobSucceeded:
+      summary: Job đã chạy xong (user 5, toàn bộ dữ liệu, stay_point v1)
+      value:
+        job_id: 3f6c1b0e-8a3d-4c41-9a51-6f0d2a7e9b12
+        status: succeeded
+        user_id: 5
+        created_at: "2026-11-27T03:00:00.123Z"
+        started_at: "2026-11-27T03:00:00.410Z"
+        finished_at: "2026-11-27T03:00:01.152Z"
+        attempts: 1
+        result:
+          user_id: 5
+          n_points: 109040
+          time_range:
+            start: "2008-10-24T04:12:30Z"
+            end: "2009-03-19T05:46:37Z"
+          model: { name: stay_point, version: 1 }
+          home:
+            lat: 40.0106879
+            lon: 116.3219049
+            hours: 115.43
+            days: 25
+            confidence: 0.55
+            regularity: 0.676
+            margin: 0.001
+          office:
+            lat: 40.0002048
+            lon: 116.3269257
+            hours: 76.07
+            days: 18
+            confidence: 0.55
+            regularity: 0.667
+            margin: 0.976
+    JobFailed:
+      summary: Job không có điểm nào trong khoảng thời gian yêu cầu
+      value:
+        job_id: 9b2e4d71-0c5a-4f8e-b3a6-1d7c8e2f4a90
+        status: failed
+        user_id: 5
+        start: "2010-01-01T00:00:00Z"
+        end: "2010-02-01T00:00:00Z"
+        created_at: "2026-11-27T03:05:00.000Z"
+        started_at: "2026-11-27T03:05:00.220Z"
+        finished_at: "2026-11-27T03:05:00.390Z"
+        attempts: 1
+        error: { code: no_points, message: "user 5 has no points between 2010-01-01T00:00:00+00:00 and 2010-02-01T00:00:00+00:00" }

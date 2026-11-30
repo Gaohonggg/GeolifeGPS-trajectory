@@ -1,0 +1,138 @@
+# Job dự đoán bất đồng bộ: SQS, worker Lambda, DynamoDB
+
+Endpoint sync (`POST /v1/users/{id}/predictions`) chạy model ngay trong request: client giữ kết nối tới khi có kết quả, và API Gateway cắt request ở 30 giây. Endpoint async chỉ nhận job rồi trả `202` ngay; model chạy ở một function khác (worker), client đọc kết quả sau. Trang này mô tả thiết kế, các trường hợp lỗi và cách kiểm. Contract của hai endpoint nằm trong [`docs/openapi.yaml`](../../openapi.yaml).
+
+## 1. Luồng
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as Client
+  participant G as API Gateway
+  participant A as Lambda geolife-api (alias live)
+  participant D as DynamoDB geolife-jobs
+  participant Q as SQS geolife-jobs
+  participant W as Lambda geolife-worker
+  participant S as S3 (điểm, model)
+
+  C->>G: POST /v1/users/83/prediction-jobs
+  G->>A: event
+  A->>S: user 83 có file điểm không (HEAD)
+  A->>D: PutItem job queued
+  A->>Q: SendMessage {"job_id"}
+  A-->>C: 202, job_id, Location: /v1/jobs/<id>
+  Q->>W: event source mapping (long polling) gọi worker, batch 1
+  W->>D: UpdateItem có điều kiện: queued → running
+  W->>S: đọc điểm của user
+  W->>W: model.predict
+  W->>D: UpdateItem: succeeded + result
+  W-->>Q: batchItemFailures rỗng → Lambda xoá message
+  loop tới khi succeeded / failed
+    C->>G: GET /v1/jobs/<id>
+    G->>A: event
+    A->>D: GetItem (ConsistentRead)
+    A-->>C: 200 job
+  end
+```
+
+- **API kiểm trước khi nhận job:** tham số thời gian sai (`400`) và user không tồn tại (`404`) trả ngay, không tạo job và không có message. `no_points` chỉ biết khi đã đọc điểm, nên job đó kết thúc ở `failed`.
+- **API không cần model để nhận job:** trong lúc model của environment còn đang nạp, endpoint sync trả `503 model_unavailable` nhưng endpoint job vẫn trả `202`.
+- **Worker chạy model của `@champion`:** `MODEL_URI` của worker theo `live.model_version` trong `models.auto.tfvars.json`. Worker không có alias, nên khi đang canary, job không đi vào version của `@challenger`; trường `result.model` cho biết model đã chạy.
+- **Cùng kết quả với sync:** worker gọi `service.predict_user`, đúng hàm mà endpoint sync gọi, trên cùng nguồn điểm. Kết quả lưu dạng chuỗi JSON nên số thực giữ nguyên (kiểu Number của DynamoDB đọc ra `Decimal`).
+
+## 2. Chọn thành phần
+
+| Việc | Chọn | Thay cho | Lý do |
+| --- | --- | --- | --- |
+| Hàng đợi | SQS + event source mapping của Lambda | Gọi Lambda bất đồng bộ (`InvocationType=Event`), Step Functions | Thấy được độ sâu hàng đợi, số lần thử và DLQ; Lambda tự lấy message và không chạy gì khi hàng đợi rỗng. Hàng đợi của Lambda async không xem được độ sâu và chỉ thử lại tối đa 2 lần; Step Functions thừa cho một bước |
+| Trạng thái job | DynamoDB on-demand | Object JSON trên S3 | Đọc / ghi theo khoá trong vài ms; ghi có điều kiện chặn xử lý trùng; TTL tự xoá job cũ; không tính tiền khi rảnh. Trên S3 phải tự làm compare-and-swap theo ETag |
+| Worker | Function riêng, cùng image, handler `geolife_api.lambda_handlers.worker` | Dùng chung function API | Timeout, concurrency và quyền riêng (worker không cần `sqs:SendMessage`, API không cần `ReceiveMessage`); job dồn không chiếm concurrency của API |
+| Lấy kết quả | Client poll `GET /v1/jobs/{id}` | Webhook, WebSocket | Không phải giữ endpoint ở phía client; đủ cho job vài giây |
+
+## 3. Trạng thái của job
+
+```
+queued ──claim──▶ running ──finish──▶ succeeded | failed
+  ▲                  │
+  └─────requeue──────┘   lỗi tạm thời, còn lần thử
+```
+
+| Bước | Ai | Điều kiện ghi (DynamoDB `ConditionExpression`) |
+| --- | --- | --- |
+| Tạo `queued` | API | `job_id` chưa tồn tại |
+| `claim`: → `running`, `attempts + 1`, `started_at` | Worker | `status = queued`, hoặc `status = running` và `started_at` cũ hơn `JOB_STALE_S` (150 giây) |
+| `finish`: → `succeeded` + `result`, hoặc `failed` + `error` | Worker | `status = running` và `attempts` bằng số của lần claim |
+| `requeue`: → `queued` | Worker | Như `finish` |
+| `fail_queued`: → `failed` | API, khi ghi được job nhưng không gửi được message | `status = queued` |
+
+**Vì sao cần điều kiện.** SQS giao message *ít nhất một lần*: cùng một message có thể đến worker hai lần, và message cũng hiện lại khi worker chạy quá visibility timeout. `claim` chỉ thành công một lần cho mỗi lần chạy, nên lần giao trùng không chạy lại model. Điều kiện `attempts` ở `finish` chặn trường hợp một worker bị coi là đã dừng (job được claim lại sau 150 giây) vẫn ghi đè kết quả của lần chạy sau.
+
+**Item trong bảng `geolife-jobs`:**
+
+| Thuộc tính | Kiểu | Ghi chú |
+| --- | --- | --- |
+| `job_id` | S | Khoá chính, UUID v4 |
+| `status` | S | `queued` \| `running` \| `succeeded` \| `failed` |
+| `user_id`, `start`, `end` | N, S, S | Tham số của request; `start` / `end` chỉ có khi client gửi |
+| `created_at`, `started_at`, `finished_at` | S | `2026-11-27T03:00:00.123Z`; độ dài cố định nên so sánh chuỗi đúng thứ tự thời gian |
+| `attempts` | N | Số lần đã claim |
+| `result`, `error` | S | Chuỗi JSON: `UserPrediction` / `{code, message}` |
+| `expires_at` | N | Epoch giây, `created_at` + 7 ngày; cột TTL, DynamoDB xoá item trong vòng vài ngày sau mốc này |
+
+## 4. Lỗi và thử lại
+
+| Trường hợp | Job | Message | Ví dụ |
+| --- | --- | --- | --- |
+| Thành công | `succeeded` | Xoá | |
+| Lỗi của input | `failed` ngay, `attempts = 1` | Xoá | `no_points`; user bị xoá sau khi gửi job (`user_not_found`) |
+| Lỗi tạm thời, lần nhận thứ n < 3 | Về `queued` | Hiện lại sau `n × 30` giây (worker đặt visibility timeout của message) | Không đọc được S3 (`data_unavailable`), không nạp được model (`model_unavailable`), exception lạ (`internal_error`) |
+| Lỗi tạm thời ở lần nhận thứ 3 | `failed` với mã lỗi của lần cuối | Hiện lại ngay; lần nhận kế tiếp vượt `maxReceiveCount = 3` nên SQS chuyển vào DLQ | |
+| Worker bị dừng giữa chừng (timeout 120 giây, hết RAM) | Ở `running` | Hiện lại sau visibility timeout (720 giây); lần nhận sau claim lại vì `running` đã quá 150 giây | |
+| Message trùng, job đã xong hoặc không tồn tại | Không đổi | Xoá | |
+| Body không có `job_id` | | Đi hết 3 lần nhận rồi vào DLQ | Message gửi tay sai định dạng |
+| Không đọc / ghi được bảng job | Chưa biết | Hiện lại sau visibility timeout | |
+
+Worker báo message cần giao lại bằng `{"batchItemFailures": [{"itemIdentifier": <messageId>}]}` (`function_response_types = ["ReportBatchItemFailures"]`); record không nằm trong danh sách thì Lambda xoá khỏi hàng đợi. Lỗi tạm thời không raise exception ra ngoài handler: raise thì cả batch bị coi là lỗi và Lambda ghi lần gọi đó là `Errors`.
+
+**Giới hạn:** nếu worker bị dừng ở cả lần nhận thứ 3 thì message vào DLQ trong khi job vẫn ở `running` (không còn ai ghi `failed`). Client thấy `running` mãi tới khi job hết hạn. Số message trong DLQ (`make aws-dlq`) là dấu hiệu của trường hợp này.
+
+## 5. Cấu hình
+
+| Giá trị | Mặc định | Ở đâu | Vì sao |
+| --- | --- | --- | --- |
+| Timeout của worker | 120 giây | `worker_timeout` | User lớn nhất chạy ~4,5 giây khi ấm; dư cho pha init và đọc S3 chậm |
+| Visibility timeout | 720 giây | `6 × worker_timeout` | Khuyến nghị của AWS khi Lambda đọc SQS: message không hiện lại trong lúc worker còn chạy, kể cả khi event source mapping thử lại lần gọi bị throttle |
+| `maxReceiveCount` | 3 | `job_max_receives`, cũng là `JOB_MAX_RECEIVES` của worker | Worker biết lần nhận nào là lần cuối để ghi `failed` |
+| Chờ giữa các lần thử | 30, 60 giây | `job_retry_delay_s` | Lỗi tạm thời của S3 / model thường hết sau vài chục giây; không phải chờ cả 720 giây |
+| Job được claim lại sau | 150 giây | `worker_timeout + 30` (`JOB_STALE_S`) | Lớn hơn timeout của worker: lần chạy cũ chắc chắn đã dừng |
+| `batch_size` | 1 | Event source mapping | Mỗi lần gọi một job; lỗi của job này không làm job khác phải giao lại |
+| `maximum_concurrency` | 10 | `worker_max_concurrency` | Trần số worker chạy cùng lúc, thấp hơn reserved concurrency của API (30): khi tải dồn, job chờ trong hàng đợi thay vì chiếm concurrency của tài khoản, và thời gian chờ trong hàng đợi lộ rõ khi so với sync |
+| RAM của worker | 2 048 MB | `worker_memory` | Như function API ([`sizing.md`](sizing.md)) |
+| Giữ message | 4 ngày (hàng đợi), 14 ngày (DLQ) | `async.tf` | Message gửi lúc `make aws-pause` còn nằm lại để xử lý khi bật lại |
+| TTL của job | 7 ngày | `job_ttl_days` (`JOB_TTL_DAYS` của API) | |
+
+## 6. Chạy và kiểm
+
+**Ở local** (moto giả DynamoDB và SQS, không gọi AWS): `uv run pytest tests/api/test_jobs.py`.
+
+| Test | Kiểm |
+| --- | --- |
+| `test_submit_*`, `test_get_job`, `test_jobs_not_configured` | Mã trả về, header `Location`, job và message chỉ được tạo khi request hợp lệ; không gửi được message thì job `failed` |
+| `test_job_result_matches_sync_response` | `result` của job bằng đúng response sync |
+| `test_duplicate_message_runs_model_once` | Cùng message giao hai lần, và một message khác mang cùng `job_id`: model chạy một lần |
+| `test_transient_error_is_retried_then_succeeds` | Lỗi đọc điểm lần đầu: job về `queued`, lần sau `succeeded` với `attempts = 2` |
+| `test_job_fails_into_dlq_after_max_receives`, `test_model_unavailable_is_retried` | Lỗi mãi: 3 lần nhận, job `failed`, message nằm trong DLQ |
+| `test_input_error_fails_without_retry` | `no_points`: `failed` sau 1 lần, không vào DLQ |
+| `test_stale_running_job_is_claimed_again` | Claim lại sau 150 giây; lần chạy cũ ghi muộn bị từ chối |
+| `test_lambda_worker_handler` | Handler `worker` dựng từ biến môi trường như trên Lambda |
+
+**Trên AWS:**
+
+```bash
+make aws-job U=83                                  # gửi, poll, in các mốc thời gian, so với response sync
+make aws-smoke                                     # có thêm POST /prediction-jobs (202) và GET job lạ (404)
+API_URL=$(make -s aws-url) uv run pytest -m integration   # contract của 4 endpoint, job khớp sync
+make aws-dlq                                       # số message trong hàng đợi và DLQ
+```
+
+Kiểm DLQ trên AWS: đặt tạm `POINTS_URI` của worker sang một prefix không có quyền đọc (S3 trả `403`, tức `data_unavailable`), gửi một job, chờ 3 lần nhận (~1,5 phút với 30 / 60 giây chờ), rồi xem job `failed` và `make aws-dlq` báo 1 message trong DLQ. Kiểm message trùng: gửi lại `{"job_id": "<id của job đã succeeded>"}` bằng `aws sqs send-message`; log của worker ghi `skipped` và item không đổi.

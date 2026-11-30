@@ -75,7 +75,7 @@ variable "api_timeout" {
 # Trần số request chạy cùng lúc, tức trần chi phí mỗi giờ khi URL bị gọi tràn.
 variable "api_reserved_concurrency" {
   type    = number
-  default = 10
+  default = 30
 }
 
 variable "api_log_retention_days" {
@@ -87,11 +87,48 @@ variable "api_log_retention_days" {
 
 variable "throttle_rate" {
   type        = number
-  default     = 10
+  default     = 30
   description = "Request mỗi giây ở stage; vượt thì API Gateway trả 429"
 }
 
 variable "throttle_burst" {
   type    = number
-  default = 20
+  default = 60
+}
+
+# ---- Job bất đồng bộ (async.tf) ----
+
+variable "worker_memory" {
+  type        = number
+  default     = 2048
+  description = "Như api_memory: worker chạy cùng model trên cùng dữ liệu"
+}
+
+variable "worker_timeout" {
+  type        = number
+  default     = 120
+  description = "Giây; visibility timeout của hàng đợi bằng 6 lần giá trị này"
+}
+
+variable "worker_max_concurrency" {
+  type        = number
+  default     = 10
+  description = "Số worker chạy cùng lúc tối đa (event source mapping nhận từ 2 tới 1 000)"
+}
+
+variable "job_max_receives" {
+  type        = number
+  default     = 3
+  description = "maxReceiveCount của hàng đợi: nhận quá số lần này thì message vào DLQ"
+}
+
+variable "job_retry_delay_s" {
+  type        = number
+  default     = 30
+  description = "Lần thử thứ n sau lỗi tạm thời chờ n × chừng này giây"
+}
+
+variable "job_ttl_days" {
+  type    = number
+  default = 7
 }

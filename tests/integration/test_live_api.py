@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import time
 
 import httpx
 import numpy as np
@@ -65,3 +66,25 @@ def test_every_user_matches_batch_results():
                     keys = ["lat", "lon", "hours", "days", "confidence", "regularity", "margin"]
                     np.testing.assert_allclose([got[k] for k in keys], exp[keys].to_numpy(float),
                                                rtol=1e-9, err_msg=f"user {user} {role}")
+
+
+def test_job_matches_sync_response():
+    """Job của user 5 chạy xong và ra đúng kết quả của endpoint sync trên cùng model version."""
+    with httpx.Client(base_url=API_URL, timeout=120) as c:
+        r = c.post("/v1/users/5/prediction-jobs")
+        if r.status_code == 503 and r.json()["error"]["code"] == "jobs_unavailable":
+            pytest.skip("API chưa cấu hình job (JOBS_TABLE / JOBS_QUEUE_URL)")
+        assert r.status_code == 202
+        deadline = time.monotonic() + 300
+        while (job := c.get(r.headers["location"]).json())["status"] not in ("succeeded", "failed"):
+            assert time.monotonic() < deadline, job
+            time.sleep(1)
+        assert job["status"] == "succeeded", job
+        # Khi đang canary, request sync có thể vào version của @challenger; job luôn chạy model của @champion.
+        for _ in range(30):
+            sync = c.post("/v1/users/5/predictions").json()
+            if sync["model"] == job["result"]["model"]:
+                break
+        else:
+            pytest.fail(f"no sync response from {job['result']['model']}")
+    assert job["result"] == sync
