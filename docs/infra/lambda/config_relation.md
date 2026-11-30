@@ -14,6 +14,7 @@ Nguồn: [`infra/`](../../../infra) (ba stack `bootstrap`, `foundation`, `app`) 
 | 11 | Output của `app` |
 | 12 | Ai gọi ai, bằng quyền gì |
 | 13 | Makefile: các lệnh AWS |
+| 14 | `app`: cảnh báo và dashboard (SNS, alarm, dashboard) |
 
 ## 1. Stack, state, cấu hình chung
 
@@ -268,6 +269,10 @@ Nguồn: [`infra/app/async.tf`](../../../infra/app/async.tf); thiết kế ở [
 | `job_max_receives` | 3 | | |
 | `job_retry_delay_s` | 30 | | |
 | `job_ttl_days` | 7 | | |
+| `alert_email` | `null` (không gửi email) | `terraform.tfvars` (không commit; mẫu ở `terraform.tfvars.example`) | Sửa tay |
+| `alarm_latency_p95_ms` | 10 000 | | |
+| `alarm_5xx_rate_pct` | 1 | | |
+| `alarm_job_age_s` | 600 | | |
 
 Terraform tự nạp mọi file `*.auto.tfvars(.json)` trong thư mục stack. `models.auto.tfvars.json` và `canary.auto.tfvars` được commit, nên `git log` của hai file này là lịch sử deploy:
 
@@ -331,7 +336,27 @@ Không có access key nào trong image hay biến môi trường: function dùng
 | `make aws-canary-check [N=100]` | `scripts/canary_check.py`: N request tuần tự qua HTTP API, thống kê và kiểm điều kiện chốt theo Lambda version |
 | `make aws-job U=<user> [ARGS=...]` | `scripts/run_job.py`: gửi một job qua HTTP API, poll tới khi xong, in thời gian chờ / chạy, so với response sync |
 | `make aws-dlq` | Số message đang hiện / đang xử lý của hàng đợi job và DLQ |
-| `make aws-load [ARGS=...]` | `scripts/load_test.py run`: chạy Locust cho từng tổ hợp sync / async × nhóm user × mức đồng thời, gửi dồn job nặng, đọc log Lambda; kết quả thô ở `loadtest/results/` (không commit), biểu đồ ở `docs/infra/lambda/images/` |
+| `make aws-load [ARGS=...]` | `measure_aws/load_test.py run`: chạy Locust cho từng tổ hợp sync / async × nhóm user × mức đồng thời, gửi dồn job nặng, đọc log Lambda; kết quả thô ở `measure_aws/results/` (không commit), biểu đồ ở `docs/infra/lambda/images/` |
 | `make aws-pause` | Reserved concurrency của hai function về 0 bằng `aws lambda put-function-concurrency` và tắt event source mapping (có hiệu lực ngay), ghi `paused = true` để lần apply sau không bật lại |
 | `make aws-resume` | Ngược lại: `paused = false`, reserved concurrency của API về `api_reserved_concurrency`, worker bỏ reserved concurrency, bật event source mapping |
+| `make aws-dashboard` | In link dashboard `geolife` trên console CloudWatch |
+| `make aws-alarms` | Trạng thái các alarm `geolife-*` |
 | `make tf-init / tf-plan / tf-apply / tf-output S=<stack>` | Terraform cho một stack; `tf-init` truyền tên bucket state (trừ `bootstrap`) |
+
+## 14. `app`: cảnh báo và dashboard
+
+Nguồn: [`observability.tf`](../../../infra/app/observability.tf). Cách đọc và số đo: [`monitoring.md`](monitoring.md).
+
+| Tài nguyên | Giá trị | Ghi chú |
+| --- | --- | --- |
+| SNS `geolife-alerts` | Subscription email theo `alert_email` | Email phải bấm link xác nhận thì mới nhận được thông báo |
+| Alarm `geolife-api-latency-p95` | `AWS/ApiGateway` `Latency` p95 > `alarm_latency_p95_ms` (10 000 ms), 3 trong 5 chu kỳ 60 giây | |
+| Alarm `geolife-api-5xx-rate` | `100 × 5xx / Count` > `alarm_5xx_rate_pct` (1%), 2 trong 3 chu kỳ 60 giây; chỉ tính phút có từ 5 request | Metric math: alarm đọc 2 metric |
+| Alarm `geolife-{api,worker}-throttles` | `AWS/Lambda` `Throttles` > 0 trong 60 giây | |
+| Alarm `geolife-{api,worker}-errors` | `AWS/Lambda` `Errors` > 0 trong 60 giây | Lỗi theo contract (4xx, 503) không tính |
+| Alarm `geolife-jobs-oldest-age` | `ApproximateAgeOfOldestMessage` > `alarm_job_age_s` (600 giây), 2 chu kỳ 60 giây | |
+| Alarm `geolife-jobs-dlq` | DLQ `ApproximateNumberOfMessagesVisible` > 0 | |
+| Mọi alarm | `alarm_actions` và `ok_actions` là SNS; `treat_missing_data = notBreaching` | Không có request thì không có datapoint, coi là bình thường |
+| Dashboard `geolife` | 4 hàng: traffic và latency; lỗi, concurrency, hàng đợi; số điểm, abstain, confidence theo `ModelVersion`; drift và trạng thái alarm | Metric của app dùng `SEARCH` theo dimension nên model version mới tự hiện |
+
+Metric của app (namespace `Geolife`) không có tài nguyên Terraform: function ghi dòng log theo Embedded Metric Format, CloudWatch tự tạo metric ([`src/geolife_api/monitoring.py`](../../../src/geolife_api/monitoring.py)).

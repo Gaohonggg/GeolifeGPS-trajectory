@@ -253,8 +253,8 @@ locals {
         title = "Tỉ lệ abstain theo model version", region = local.region, view = "timeSeries"
         yAxis = { left = { min = 0, max = 1 } }
         metrics = [
-          [{ expression = "SEARCH('{Geolife,Function,ModelVersion} MetricName=\"HomeAbstain\"', 'Average', 300)", label = "home", id = "h" }],
-          [{ expression = "SEARCH('{Geolife,Function,ModelVersion} MetricName=\"OfficeAbstain\"', 'Average', 300)", label = "office", id = "o" }],
+          [{ expression = "SEARCH('{Geolife,Function,ModelVersion} MetricName=\"HomeAbstain\"', 'Average', 60)", label = "home", id = "h" }],
+          [{ expression = "SEARCH('{Geolife,Function,ModelVersion} MetricName=\"OfficeAbstain\"', 'Average', 60)", label = "office", id = "o" }],
         ]
       }
     },
@@ -264,8 +264,8 @@ locals {
         title = "Confidence trung vị theo model version", region = local.region, view = "timeSeries"
         yAxis = { left = { min = 0, max = 1 } }
         metrics = [
-          [{ expression = "SEARCH('{Geolife,Function,ModelVersion} MetricName=\"HomeConfidence\"', 'p50', 300)", label = "home", id = "h" }],
-          [{ expression = "SEARCH('{Geolife,Function,ModelVersion} MetricName=\"OfficeConfidence\"', 'p50', 300)", label = "office", id = "o" }],
+          [{ expression = "SEARCH('{Geolife,Function,ModelVersion} MetricName=\"HomeConfidence\"', 'p50', 60)", label = "home", id = "h" }],
+          [{ expression = "SEARCH('{Geolife,Function,ModelVersion} MetricName=\"OfficeConfidence\"', 'p50', 60)", label = "office", id = "o" }],
         ]
       }
     },
