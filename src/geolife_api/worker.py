@@ -34,6 +34,7 @@ from datetime import UTC, datetime
 from . import jobs as jobs_lib
 from .errors import ApiError
 from .model import LoadedModel
+from .monitoring import Monitor
 from .service import PointStore, predict_user
 
 log = logging.getLogger(__name__)
@@ -48,10 +49,12 @@ class WorkerConfig:
 
 class Worker:
     def __init__(self, store: PointStore, jobs: jobs_lib.JobStore, queue: jobs_lib.JobQueue,
-                 get_model: Callable[[], LoadedModel], config: WorkerConfig | None = None):
-        """`get_model` trả model đang serve, raise nếu chưa nạp được (lỗi tạm thời)."""
+                 get_model: Callable[[], LoadedModel], config: WorkerConfig | None = None,
+                 monitor: Monitor | None = None):
+        """`get_model` trả model đang serve, raise nếu chưa nạp được (lỗi tạm thời). `monitor`: ghi log dự đoán."""
         self.store, self.jobs, self.queue, self.get_model = store, jobs, queue, get_model
         self.config = config or WorkerConfig()
+        self.monitor = monitor
 
     def handle(self, event: dict) -> dict:
         failures = [{"itemIdentifier": r["messageId"]} for r in event.get("Records", []) if not self.process(r)]
@@ -92,7 +95,8 @@ class Worker:
             return self._transient(job_id, attempt, started, record, receives, ctx,
                                    {"code": "model_unavailable", "message": "model could not be loaded"})
         try:
-            result = predict_user(self.store, model, job["user_id"], job.get("start"), job.get("end"))
+            result = predict_user(self.store, model, job["user_id"], job.get("start"), job.get("end"),
+                                  monitor=self.monitor, source="job")
         except ApiError as e:
             error = {"code": e.code, "message": e.message}
             if e.status < 500:

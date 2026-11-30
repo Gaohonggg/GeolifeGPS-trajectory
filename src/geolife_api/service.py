@@ -9,6 +9,7 @@ import pandas as pd
 
 from .errors import ApiError
 from .model import LoadedModel
+from .monitoring import Monitor, Timer, input_summary
 
 log = logging.getLogger(__name__)
 
@@ -70,9 +71,12 @@ def check_request(store: PointStore, user_id: int, start: str | None = None,
     return start_t, end_t
 
 
-def predict_user(store: PointStore, model: LoadedModel, user_id: int,
-                 start: str | None = None, end: str | None = None) -> dict:
+def predict_user(store: PointStore, model: LoadedModel, user_id: int, start: str | None = None,
+                 end: str | None = None, *, monitor: Monitor | None = None, source: str = "sync") -> dict:
+    """Dự đoán home / office của một user. Có `monitor`: ghi dòng log dự đoán khi thành công (`geolife_api.monitoring`)."""
+    timer = Timer()
     start, end = check_request(store, user_id, start, end)
+    timer.lap("check")
     try:
         points = store.fetch_points(user_id, start, end)
     except DataUnavailable:
@@ -80,13 +84,20 @@ def predict_user(store: PointStore, model: LoadedModel, user_id: int,
         raise ApiError(503, "data_unavailable", "point data is unavailable") from None
     if points.empty:
         raise ApiError(404, "no_points", f"user {user_id} has no points between {_bound(start)} and {_bound(end)}")
-    return {
+    timer.lap("s3Read")
+    result = {
         "user_id": user_id,
         "n_points": len(points),
         "time_range": {"start": _iso(points.ts_utc.iloc[0]), "end": _iso(points.ts_utc.iloc[-1])},
         "model": model.info.model_dump(),
         **model.predict(points),
     }
+    timer.lap("inference")
+    if monitor is not None:
+        summary = input_summary(points)
+        timer.lap("summary")
+        monitor.record(source=source, user_id=user_id, result=result, summary=summary, timer=timer)
+    return result
 
 
 def _bound(t: datetime | None) -> str:

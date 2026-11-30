@@ -18,6 +18,8 @@ Pha init của function on-demand có trần 10 giây; quá trần thì Lambda b
   request sau chờ lần nạp mới.
 
 Response đầu tiên của mỗi environment có header `X-Cold-Start: 1` để phía client tách request có cold start khi đo.
+Mỗi lần gọi, handler đặt `monitoring.invocation` (Lambda version đang chạy, có phải lần gọi đầu của environment) để
+dòng log dự đoán ghi kèm (`geolife_api.monitoring`).
 
 Function worker dùng cùng image với `image_config.command = geolife_api.lambda_handlers.worker`. Event source mapping
 của Lambda đọc hàng đợi SQS và gọi `worker` với các record (`geolife_api.worker`). Pha init nạp model theo cùng cách;
@@ -38,6 +40,7 @@ from fastapi import FastAPI
 from mangum import Mangum
 
 from . import model as model_lib
+from . import monitoring
 from .config import Settings
 from .main import State, create_app
 from .worker import Worker, WorkerConfig
@@ -97,6 +100,7 @@ def make_handler(app: FastAPI, loader: ModelLoader | None = None) -> Handler:
 
     def handler(event: dict, context) -> dict:
         nonlocal first
+        _set_invocation(context, first)
         if state.model is None and loader is not None:
             t0 = time.perf_counter()
             if _take_model(state, loader):
@@ -123,10 +127,20 @@ def _take_model(state: State, loader: ModelLoader) -> bool:
 
 
 def make_worker_handler(worker: Worker) -> Handler:
+    first = True
+
     def handler(event: dict, context) -> dict:
+        nonlocal first
+        _set_invocation(context, first)
+        first = False
         return worker.handle(event)
 
     return handler
+
+
+def _set_invocation(context, first: bool) -> None:
+    # function_version là số Lambda version thực sự chạy (alias đã được Lambda đổi thành version)
+    monitoring.invocation.set({"lambdaVersion": getattr(context, "function_version", None), "coldStart": first})
 
 
 def _init(name: str) -> Handler:
@@ -135,7 +149,7 @@ def _init(name: str) -> Handler:
     s = Settings()
     loader = ModelLoader(s.model_uri)
     # dựng nguồn điểm, bảng job và handler trong lúc thread nền nạp model
-    state = State.from_settings(s)
+    state = State.from_settings(s, function=name)
     if name == "api":
         handler = make_handler(create_app(state=state, settings=s), loader)
     else:
@@ -143,7 +157,8 @@ def _init(name: str) -> Handler:
             raise RuntimeError("worker needs JOBS_TABLE and JOBS_QUEUE_URL")
         config = WorkerConfig(max_receives=s.job_max_receives, retry_delay_s=s.job_retry_delay_s,
                               stale_s=s.job_stale_s)
-        handler = make_worker_handler(Worker(state.store, state.jobs, state.queue, loader.get, config))
+        handler = make_worker_handler(Worker(state.store, state.jobs, state.queue, loader.get, config,
+                                             monitor=state.monitor))
     if loader.wait(s.init_budget_s - (time.perf_counter() - _IMPORT_START)) and name == "api":
         _take_model(state, loader)
     timings = {"importS": round(t0 - _IMPORT_START, 3), "initS": round(time.perf_counter() - _IMPORT_START, 3),

@@ -20,6 +20,7 @@ from . import jobs as jobs_lib
 from . import model as model_lib
 from .config import Settings
 from .errors import ApiError, add_handlers
+from .monitoring import Monitor
 from .points import S3PointStore
 from .schemas import Health, UserPrediction
 from .service import PointStore, check_request, predict_user
@@ -28,23 +29,26 @@ log = logging.getLogger(__name__)
 
 
 class State:
-    """Nguồn điểm GPS, model đang serve, bảng và hàng đợi job (None: chưa cấu hình job)."""
+    """Nguồn điểm GPS, model đang serve, bảng và hàng đợi job (None: chưa cấu hình job), log dự đoán (None: không ghi)."""
 
     def __init__(self, store: PointStore, model: model_lib.LoadedModel | None = None,
                  jobs: jobs_lib.JobStore | None = None, queue: jobs_lib.JobQueue | None = None,
-                 job_ttl_days: float = 7.0):
+                 job_ttl_days: float = 7.0, monitor: Monitor | None = None):
         self.store = store
         self.model = model
         self.jobs = jobs
         self.queue = queue
         self.job_ttl_days = job_ttl_days
+        self.monitor = monitor
         self.stop = threading.Event()
 
     @classmethod
-    def from_settings(cls, s: Settings, store: PointStore | None = None) -> State:
-        """Nguồn điểm theo `POINTS_URI` (nếu không truyền `store`), job theo `JOBS_TABLE` / `JOBS_QUEUE_URL`."""
+    def from_settings(cls, s: Settings, store: PointStore | None = None, function: str = "api") -> State:
+        """Nguồn điểm theo `POINTS_URI` (nếu không truyền `store`), job theo `JOBS_TABLE` / `JOBS_QUEUE_URL`,
+        log dự đoán gắn nhãn `function` và registry version trong `MODEL_URI`."""
         jobs, queue = jobs_lib.from_settings(s.jobs_table, s.jobs_queue_url)
-        return cls(store or S3PointStore(s.points_uri), jobs=jobs, queue=queue, job_ttl_days=s.job_ttl_days)
+        return cls(store or S3PointStore(s.points_uri), jobs=jobs, queue=queue, job_ttl_days=s.job_ttl_days,
+                   monitor=Monitor(function, s.model_uri))
 
 
 def _load_model_forever(state: State, uri: str, retry_s: float) -> None:
@@ -77,7 +81,7 @@ def predict(request: Request, user_id: Annotated[int, Path(ge=0)],
     state: State = request.app.state.geolife
     if state.model is None:
         raise ApiError(503, "model_unavailable", "model is loading")
-    return predict_user(state.store, state.model, user_id, start, end)
+    return predict_user(state.store, state.model, user_id, start, end, monitor=state.monitor)
 
 
 def _job_state(request: Request) -> State:
