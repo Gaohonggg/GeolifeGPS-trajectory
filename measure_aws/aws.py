@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -50,13 +51,52 @@ def ts(ms: float) -> str:
 
 # ---- gọi API ----
 
-def predict(url: str, user: int, timeout: float = 35) -> dict:
+def predict(url: str, user: int, start: str | None = None, end: str | None = None, timeout: float = 35) -> dict:
     """Một request sync; trả status, thời gian phía client, cold start, request id của API Gateway."""
+    params = {k: v for k, v in (("start", start), ("end", end)) if v}
     t = now_ms()
     t0 = time.perf_counter()
-    r = httpx.post(f"{url}/v1/users/{user}/predictions", timeout=timeout)
+    r = httpx.post(f"{url}/v1/users/{user}/predictions", params=params, timeout=timeout)
     return {"user": user, "status": r.status_code, "t": t, "clientMs": round((time.perf_counter() - t0) * 1000),
             "cold": r.headers.get("x-cold-start") == "1", "apigwRequestId": r.headers.get("apigw-requestid")}
+
+
+def invoke_predict(function: str, qualifier: str, user: int, start: str | None = None,
+                   end: str | None = None) -> dict:
+    """Một request sync gọi thẳng một Lambda version (không qua API Gateway và chia traffic của alias live).
+
+    Event theo HTTP API payload v2, như API Gateway gửi; handler xử lý như request thật và ghi dòng log dự đoán.
+    """
+    path = f"/v1/users/{user}/predictions"
+    query = "&".join(f"{k}={v}" for k, v in (("start", start), ("end", end)) if v)
+    event = {"version": "2.0", "routeKey": "$default", "rawPath": path, "rawQueryString": query,
+             "headers": {"host": "replay"}, "isBase64Encoded": False,
+             "requestContext": {"http": {"method": "POST", "path": path, "protocol": "HTTP/1.1",
+                                         "sourceIp": "127.0.0.1", "userAgent": "replay"},
+                                "requestId": f"replay-{user}-{now_ms()}", "routeKey": "$default", "stage": "$default"}}
+    t = now_ms()
+    r = _lambda().invoke(FunctionName=function, Qualifier=qualifier, Payload=json.dumps(event).encode())
+    body = json.loads(r["Payload"].read())
+    return {"user": user, "status": body.get("statusCode"), "t": t, "clientMs": now_ms() - t,
+            "lambdaVersion": r.get("ExecutedVersion")}
+
+
+_clients: dict[str, object] = {}
+
+
+def _lambda():
+    # một client dùng chung cho các thread (client của boto3 an toàn khi dùng từ nhiều thread)
+    if "lambda" not in _clients:
+        from botocore.config import Config
+
+        _clients["lambda"] = session().client("lambda", config=Config(read_timeout=60, max_pool_connections=32))
+    return _clients["lambda"]
+
+
+def replay(call, items: list[dict], workers: int = 8) -> pd.DataFrame:
+    """Gọi `call(**item)` cho mọi item, `workers` lời gọi cùng lúc; trả bảng kết quả theo thứ tự của `items`."""
+    with ThreadPoolExecutor(workers) as pool:
+        return pd.DataFrame(list(pool.map(lambda it: call(**it), items)))
 
 
 def submit_job(url: str, user: int) -> str:
