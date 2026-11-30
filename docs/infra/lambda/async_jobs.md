@@ -166,4 +166,4 @@ Message hỏng của lần kiểm này nằm lại trong DLQ tới khi hết 14 
 - Sync: hai request đầu (`/v1/health`, `POST /predictions`) bị API Gateway cắt ở 30 giây (`503`), một request khác chờ model 15,2 giây.
 - Async: job đầu tiên chạy 42,7 giây (gồm cả init lại trong lần gọi), vẫn dưới timeout 120 giây của worker, nên `succeeded` ở lần thử đầu; client chỉ thấy job chờ lâu hơn.
 
-**Long polling khi rảnh.** Metric `NumberOfEmptyReceives` của hàng đợi: 51 lần nhận rỗng trong 5 phút đầu sau khi tạo event source mapping.
+**Long polling khi rảnh.** Metric `NumberOfEmptyReceives` của hàng đợi, các khung 5 phút từ 14:15 tới 14:35 (giờ Việt Nam, hàng đợi gần như rỗng): 67–115 lần nhận rỗng, tức khoảng 20–33 nghìn request mỗi ngày, 0,6–1 triệu request mỗi tháng, khoảng 0,25–0,4 USD/tháng theo đơn giá 0,4 USD/triệu request. `make aws-pause` tắt event source mapping nên dừng luôn phần này.

@@ -12,6 +12,7 @@ API dự đoán home / office (`docs/openapi.yaml`) chạy trên AWS Lambda sau 
 | [`deployment.md`](deployment.md) | Phát hành code và model: Lambda version, alias, `make aws-promote` |
 | [`deploy_strategies.md`](deploy_strategies.md) | Blue-green, canary, shadow; runbook canary trên Lambda alias và kết quả đo |
 | [`sizing.md`](sizing.md) | Số đo RAM, pha init, thời gian request dùng để chọn cỡ function |
+| [`sync_vs_async.md`](sync_vs_async.md) | Load test hai cách gọi: latency, throughput, lỗi, cold start, độ sâu hàng đợi; dùng cách nào khi nào |
 | [`knowledges.md`](knowledges.md) | Kiến thức nền: parquet trên S3, execution environment, version / alias, HTTP API, canary, cold start |
 
 Phương án trước đó (ECS Fargate + RDS) ở [`../fargate/`](../fargate/overview.md), code ở nhánh `fargate`.
@@ -100,6 +101,7 @@ Không có VPC, load balancer, database hay thành phần nào chạy theo giờ
 | `scripts/promote.py` | Đọc alias registry, phát hành lên S3, chọn Lambda version cho alias `live` / `challenger` | Máy dev |
 | `scripts/canary_check.py` | Gửi request qua HTTP API, thống kê theo Lambda version, kiểm điều kiện chốt canary | Máy dev |
 | `scripts/run_job.py` | Gửi một job, poll tới khi xong, in các mốc thời gian, so với response sync | Máy dev (`make aws-job`) |
+| `loadtest/locustfile.py`, `scripts/load_test.py` | Load test sync và async theo nhóm user và mức đồng thời; đọc dòng `REPORT` của Lambda và độ sâu hàng đợi ([`sync_vs_async.md`](sync_vs_async.md)) | Máy dev (`make aws-load`) |
 | `scripts/measure_lambda_memory.py`, `measure_lambda_latency.py` | Đo RAM của image dưới giới hạn của function; đo cold start và thời gian request trên Lambda | Máy dev |
 | `infra/bootstrap`, `infra/foundation`, `infra/app` | Ba stack Terraform | Máy dev |
 | `Makefile` | Lối vào của mọi lệnh: `make <lệnh>` cho local, `make aws-*` / `make tf-*` cho AWS | Máy dev |
@@ -170,7 +172,7 @@ model mới: gắn alias trên registry ─► make aws-promote        (phát h�
 | --- | --- | --- |
 | Lambda arm64 | ~0,0000134 USD/GB-giây + 0,2 USD/triệu request; pha init cũng tính | Request của user trung vị (2 GB × ~0,3 giây) ≈ 0,000008 USD; của user lớn nhất (2 GB × ~4,5 giây) ≈ 0,00012 USD |
 | API Gateway HTTP API | ~1–1,3 USD/triệu request | |
-| SQS, DynamoDB on-demand | ~0,4 USD/triệu request SQS; ~1,4 USD/triệu lần ghi, ~0,3 USD/triệu lần đọc DynamoDB | Một job ≈ 3 request SQS (gửi, nhận, xoá; long polling khi rảnh cũng tính) + 3 lần ghi, vài lần đọc DynamoDB |
+| SQS, DynamoDB on-demand | ~0,4 USD/triệu request SQS; ~1,4 USD/triệu lần ghi, ~0,3 USD/triệu lần đọc DynamoDB | Một job ≈ 3 request SQS (gửi, nhận, xoá) + 3 lần ghi, vài lần đọc DynamoDB. Long polling rỗng khi rảnh: 0,6–1 triệu request/tháng ([`async_jobs.md`](async_jobs.md) mục 6) |
 | CloudWatch Logs | ~0,7 USD/GB ghi vào | |
 | S3, ECR | ~0,025 USD/GB/tháng; ~0,1 USD/GB/tháng | Dữ liệu điểm ~0,63 GB, model, vài image |
 
@@ -191,6 +193,6 @@ Bẫy chi phí đã chặn trong cấu hình:
 | Có model mới / đổi alias trên registry | `make aws-promote` |
 | Đổi RAM, timeout, biến môi trường | Sửa `variables.tf` → `make aws-promote` |
 | Đổi tỉ lệ canary, throttling, reserved concurrency | Sửa tfvars / biến → `make aws-deploy` |
-| Kiểm tra | `make aws-smoke`; `API_URL=$(make -s aws-url) uv run pytest -m integration`; `make aws-canary-check`; `make aws-job U=83`; `make aws-dlq` |
+| Kiểm tra | `make aws-smoke`; `API_URL=$(make -s aws-url) uv run pytest -m integration`; `make aws-canary-check`; `make aws-job U=83`; `make aws-dlq`; `make aws-load` |
 | Gọi thẳng version mới | `make aws-call-challenger P=/v1/users/5/predictions` |
 | Chặn mọi request / bật lại | `make aws-pause` / `make aws-resume` |

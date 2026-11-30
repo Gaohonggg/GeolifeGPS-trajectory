@@ -331,6 +331,7 @@ Không có access key nào trong image hay biến môi trường: function dùng
 | `make aws-canary-check [N=100]` | `scripts/canary_check.py`: N request tuần tự qua HTTP API, thống kê và kiểm điều kiện chốt theo Lambda version |
 | `make aws-job U=<user> [ARGS=...]` | `scripts/run_job.py`: gửi một job qua HTTP API, poll tới khi xong, in thời gian chờ / chạy, so với response sync |
 | `make aws-dlq` | Số message đang hiện / đang xử lý của hàng đợi job và DLQ |
+| `make aws-load [ARGS=...]` | `scripts/load_test.py run`: chạy Locust cho từng tổ hợp sync / async × nhóm user × mức đồng thời, gửi dồn job nặng, đọc log Lambda; kết quả thô ở `loadtest/results/` (không commit), biểu đồ ở `docs/infra/lambda/images/` |
 | `make aws-pause` | Reserved concurrency của hai function về 0 bằng `aws lambda put-function-concurrency` và tắt event source mapping (có hiệu lực ngay), ghi `paused = true` để lần apply sau không bật lại |
 | `make aws-resume` | Ngược lại: `paused = false`, reserved concurrency của API về `api_reserved_concurrency`, worker bỏ reserved concurrency, bật event source mapping |
 | `make tf-init / tf-plan / tf-apply / tf-output S=<stack>` | Terraform cho một stack; `tf-init` truyền tên bucket state (trừ `bootstrap`) |

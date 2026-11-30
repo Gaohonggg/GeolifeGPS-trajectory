@@ -34,7 +34,7 @@ GIT_SHA     = $(shell git rev-parse --short=12 HEAD)
 IMAGE       = geolife-api:$(GIT_SHA)
 
 .PHONY: aws-whoami aws-build aws-push aws-export-points aws-publish-model aws-promote aws-deploy aws-url aws-smoke \
-	aws-pause aws-resume aws-call-challenger aws-canary-check aws-job aws-dlq
+	aws-pause aws-resume aws-call-challenger aws-canary-check aws-job aws-dlq aws-load
 
 aws-whoami:     ## tài khoản và user đang dùng
 	aws sts get-caller-identity
@@ -104,6 +104,10 @@ U ?= 83
 aws-job:        ## gửi một job qua HTTP API, poll tới khi xong, so với endpoint sync: make aws-job U=83 [ARGS="--start ..."]
 	@test -n "$(API_URL)" || { echo "stack app chưa có (make aws-promote)"; exit 1; }
 	API_URL=$(API_URL) uv run python scripts/run_job.py $(U) --compare $(ARGS)
+
+aws-load:       ## load test sync và async (Locust), in bảng số liệu và vẽ biểu đồ: make aws-load [ARGS="--levels 1 20"]
+	@test -n "$(API_URL)" || { echo "stack app chưa có (make aws-promote)"; exit 1; }
+	API_URL=$(API_URL) uv run python scripts/load_test.py run --images docs/infra/lambda/images $(ARGS)
 
 aws-dlq:        ## số message trong hàng đợi job và DLQ (đang hiện, đang được xử lý)
 	@for q in jobs_queue_url jobs_dlq_url; do \
