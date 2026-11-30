@@ -1,12 +1,15 @@
 # Lệnh chạy từ gốc repo.
 
-.PHONY: env test test-all serving-points api
+.PHONY: env test test-all serving-points drift-points api
 
 env:            ## tạo .env lần đầu
 	@test -f .env || cp .env.example .env
 
 serving-points: ## dựng điểm theo user cho API (data/serving/v_1/) từ data/preprocess/v_1/
 	uv run python -m geolife_api.export_points build --version 1
+
+drift-points: serving-points  ## dựng data/serving/v_2/ = v_1 + user mô phỏng drift (geolife_api.drift_scenarios)
+	uv run python -m geolife_api.drift_scenarios build
 
 # Mặc định đọc bản dựng ở local; đọc từ S3: make api POINTS_URI=s3://geolife-<account_id>-artifacts/data/serving/v_1
 POINTS_URI ?= $(CURDIR)/data/serving/v_1
@@ -33,8 +36,9 @@ ECR_REPO    = $(ECR_HOST)/geolife-api
 GIT_SHA     = $(shell git rev-parse --short=12 HEAD)
 IMAGE       = geolife-api:$(GIT_SHA)
 
-.PHONY: aws-whoami aws-build aws-push aws-export-points aws-publish-model aws-promote aws-deploy aws-url aws-smoke \
-	aws-pause aws-resume aws-call-challenger aws-canary-check aws-job aws-dlq aws-load aws-dashboard aws-alarms
+.PHONY: aws-whoami aws-build aws-push aws-export-points aws-export-drift-points aws-publish-model aws-promote \
+	aws-deploy aws-url aws-smoke aws-pause aws-resume aws-call-challenger aws-canary-check aws-job aws-dlq aws-load \
+	aws-dashboard aws-alarms aws-drift-baseline aws-drift
 
 aws-whoami:     ## tài khoản và user đang dùng
 	aws sts get-caller-identity
@@ -51,6 +55,9 @@ aws-push: aws-build  ## push image lên ECR; từ chối khi còn thay đổi ch
 
 aws-export-points: serving-points  ## upload data/serving/v_1/ lên S3, manifest ghi sau cùng; đã có thì không ghi gì
 	uv run python -m geolife_api.export_points upload --version 1
+
+aws-export-drift-points: drift-points  ## upload data/serving/v_2/ lên S3, như aws-export-points
+	uv run python -m geolife_api.export_points upload --version 2
 
 aws-publish-model:  ## sao một version từ registry sang S3 kèm manifest: make aws-publish-model V=4
 	@test -n "$(V)" || { echo "thiếu V, vd. make aws-publish-model V=4"; exit 1; }
@@ -121,6 +128,17 @@ aws-dashboard:  ## link dashboard geolife trên console CloudWatch
 aws-alarms:     ## trạng thái các alarm của dự án
 	@aws cloudwatch describe-alarms --alarm-name-prefix geolife- \
 		--query 'MetricAlarms[].[StateValue,AlarmName,StateUpdatedTimestamp]' --output table
+
+aws-drift-baseline:  ## baseline drift của registry version V từ log dự đoán trong [START, END): make aws-drift-baseline V=1 START=2026-12-01T03:00:00Z END=...
+	@test -n "$(V)" -a -n "$(START)" -a -n "$(END)" || { echo "thiếu V, START hoặc END"; exit 1; }
+	uv run python -m geolife_api.drift baseline --model-version $(V) --start $(START) --end $(END)
+
+# Không có START / END: cửa sổ gần nhất, như lần chạy theo lịch.
+aws-drift:      ## chạy job drift ngay, in PSI theo model version: make aws-drift [START=... END=...]
+	@out=$$(mktemp); \
+	aws lambda invoke --function-name $$($(APP) output -raw drift_function_name) --cli-binary-format raw-in-base64-out \
+		--payload '{"start": "$(START)", "end": "$(END)"}' $$out > /dev/null && python3 -m json.tool $$out; \
+	rm -f $$out
 
 # Đặt reserved concurrency về 0 và tắt event source mapping bằng aws CLI để có hiệu lực ngay, không qua
 # terraform plan; ghi paused vào tfvars để make aws-deploy sau đó không bật lại.

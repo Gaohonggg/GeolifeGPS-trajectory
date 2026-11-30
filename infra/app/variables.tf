@@ -56,8 +56,8 @@ variable "model_name" {
 
 variable "data_version" {
   type        = number
-  default     = 1
-  description = "Bản dữ liệu điểm theo user: s3://…/data/serving/v_<n>"
+  default     = 2
+  description = "Bản dữ liệu điểm theo user: s3://…/data/serving/v_<n>; v_2 = v_1 + user mô phỏng drift"
 }
 
 # 2 048 MB: request lớn nhất dùng tới 1,5 GB trên Lambda; 1 769 / 3 008 MB không nhanh hơn (docs/infra/lambda/sizing.md, L2).
@@ -156,4 +156,40 @@ variable "alarm_job_age_s" {
   type        = number
   default     = 600
   description = "Tuổi tối đa của message cũ nhất trong hàng đợi job trước khi báo động"
+}
+
+# ---- Job drift (drift.tf) ----
+
+variable "drift_enabled" {
+  type        = bool
+  default     = true
+  description = "false: tắt lịch chạy job drift"
+}
+
+variable "drift_rate_minutes" {
+  type        = number
+  default     = 5
+  description = "Chu kỳ chạy job drift; cũng là chu kỳ của alarm drift"
+}
+
+variable "drift_window_minutes" {
+  type        = number
+  default     = 30
+  description = "Mỗi lần chạy so log dự đoán của chừng này phút gần nhất với baseline"
+}
+
+variable "drift_lag_s" {
+  type        = number
+  default     = 60
+  description = "Cửa sổ kết thúc trước lúc chạy chừng này giây, chờ log tới CloudWatch Logs (trễ 10–15 giây)"
+}
+
+variable "drift_psi_threshold" {
+  type    = number
+  default = 0.2
+}
+
+variable "drift_memory" {
+  type    = number
+  default = 512
 }

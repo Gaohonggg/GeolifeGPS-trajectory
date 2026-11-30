@@ -2,6 +2,7 @@
 # - Có sẵn: API Gateway (AWS/ApiGateway), Lambda (AWS/Lambda), SQS (AWS/SQS).
 # - Do app phát qua dòng log dự đoán theo EMF (src/geolife_api/monitoring.py): namespace Geolife, dimension
 #   Function (api / worker) và ModelVersion (registry version).
+# - Do job drift phát (drift.tf): DriftPSI theo ModelVersion.
 # Mỗi alarm gửi email qua SNS cả khi chuyển sang ALARM lẫn khi trở lại OK.
 
 resource "aws_sns_topic" "alerts" {
@@ -104,7 +105,7 @@ resource "aws_cloudwatch_metric_alarm" "throttles" {
 
 # Lần gọi kết thúc bằng lỗi của function (exception không bắt, timeout, hết RAM); lỗi theo contract (4xx, 503) không tính.
 resource "aws_cloudwatch_metric_alarm" "errors" {
-  for_each            = local.functions
+  for_each            = merge(local.functions, { drift = aws_lambda_function.drift.function_name })
   alarm_name          = "${local.name}-${each.key}-errors"
   alarm_description   = "Function ${each.value} có lần gọi lỗi"
   namespace           = "AWS/Lambda"
@@ -271,16 +272,36 @@ locals {
     },
     # Hàng 4
     {
-      type       = "text", x = 0, y = 18, width = 12, height = 6
-      properties = { markdown = "### Drift\nPSI theo model version so với baseline; thêm cùng job drift." }
+      type = "metric", x = 0, y = 18, width = 8, height = 6
+      properties = {
+        title = "Drift: PSI lớn nhất theo model version", region = local.region, view = "timeSeries"
+        metrics = [
+          [{ expression = "SEARCH('{Geolife,ModelVersion} MetricName=\"DriftPSI\"', 'Maximum', ${var.drift_rate_minutes * 60})", label = "PSI", id = "d" }],
+        ]
+        annotations = { horizontal = [{ value = var.drift_psi_threshold, label = "ngưỡng alarm" }] }
+      }
     },
     {
-      type = "alarm", x = 12, y = 18, width = 12, height = 6
+      type = "log", x = 8, y = 18, width = 8, height = 6
+      properties = {
+        title = "Drift: PSI theo trường, các lần chạy gần nhất", region = local.region, view = "table"
+        query = join(" | ", [
+          "SOURCE '${aws_cloudwatch_log_group.drift.name}'",
+          "filter event = \"drift\"",
+          "fields @timestamp, ModelVersion, status, n, DriftPSI, psi.inputNPoints, psi.inputMedianDtS, psi.inputNightFrac, psi.HomeAbstain, psi.OfficeAbstain",
+          "sort @timestamp desc",
+          "limit 20",
+        ])
+      }
+    },
+    {
+      type = "alarm", x = 16, y = 18, width = 8, height = 6
       properties = {
         title = "Alarm"
         alarms = concat(
           [aws_cloudwatch_metric_alarm.api_latency_p95.arn, aws_cloudwatch_metric_alarm.api_5xx_rate.arn,
-          aws_cloudwatch_metric_alarm.jobs_age.arn, aws_cloudwatch_metric_alarm.dlq.arn],
+            aws_cloudwatch_metric_alarm.jobs_age.arn, aws_cloudwatch_metric_alarm.dlq.arn,
+          aws_cloudwatch_metric_alarm.drift.arn],
           [for a in aws_cloudwatch_metric_alarm.throttles : a.arn],
           [for a in aws_cloudwatch_metric_alarm.errors : a.arn],
         )

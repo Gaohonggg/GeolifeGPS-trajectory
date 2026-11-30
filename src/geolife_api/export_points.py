@@ -49,6 +49,14 @@ def _ts(t) -> str:
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def write_user(out: Path, user_id: int, t: pa.Table) -> dict:
+    """Ghi file điểm của một user; trả mục của user đó trong manifest."""
+    path = out / user_file(user_id)
+    pq.write_table(t, path, **FORMAT)
+    return {"user": user_id, "n_points": t.num_rows, "first_ts": _ts(t["ts_utc"][0].as_py()),
+            "last_ts": _ts(t["ts_utc"][-1].as_py()), "size": path.stat().st_size, "sha256": sha256(path)}
+
+
 def split_by_user(table: pa.Table) -> list[tuple[int, pa.Table]]:
     """Bảng sort theo (user, ts_utc) → [(user, bảng của user)], cắt không copy."""
     user = table["user"].to_numpy()
@@ -76,13 +84,7 @@ def build(src: Path, out: Path, data_version: int) -> tuple[str, dict]:
 
     table = pq.read_table(source_path, columns=SCHEMA.names).cast(SCHEMA)
     (out / "points").mkdir(parents=True, exist_ok=True)
-    users = []
-    for user_id, t in split_by_user(table):
-        path = out / user_file(user_id)
-        pq.write_table(t, path, **FORMAT)
-        users.append({"user": user_id, "n_points": t.num_rows, "first_ts": _ts(t["ts_utc"][0].as_py()),
-                      "last_ts": _ts(t["ts_utc"][-1].as_py()), "size": path.stat().st_size,
-                      "sha256": sha256(path)})
+    users = [write_user(out, user_id, t) for user_id, t in split_by_user(table)]
 
     manifest = {"data_version": data_version, "source": source, "format": FORMAT,
                 "schema": {f.name: str(f.type) for f in SCHEMA},

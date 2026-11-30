@@ -31,3 +31,5 @@ output "jobs_queue_url" { value = aws_sqs_queue.jobs.url }
 output "jobs_dlq_url" { value = aws_sqs_queue.jobs_dlq.url }
 # make aws-pause / aws-resume tắt / bật event source mapping theo UUID này.
 output "jobs_mapping_uuid" { value = aws_lambda_event_source_mapping.jobs.uuid }
+
+output "drift_function_name" { value = aws_lambda_function.drift.function_name }
