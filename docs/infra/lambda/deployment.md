@@ -27,11 +27,11 @@ flowchart LR
   tf["Terraform<br/>(image, MODEL_URI, RAM…)"] --> latest["$LATEST<br/>bàn đóng gói"]
   latest -->|"cấu hình đổi → đóng hộp"| shelf
   subgraph shelf["Kệ geolife-api"]
-    v1["1"] ~~~ v7["…"] ~~~ v8["8<br/>c0f79ff285f0 · v3"] ~~~ v9["9<br/>c0f79ff285f0 · v1"]
+    v1["1"] ~~~ v9["…"] ~~~ v10["10<br/>0d994cf406c3 · v1"] ~~~ v11["11<br/>0d994cf406c3 · v3"]
   end
-  live(["nhãn live"]) -->|"80%"| v9
-  live -->|"20%"| v8
-  chal(["nhãn challenger"]) --> v8
+  live(["nhãn live"]) -->|"80%"| v10
+  live -->|"20%"| v11
+  chal(["nhãn challenger"]) --> v11
   apigw{{"API Gateway"}} --> live
 ```
 
@@ -48,8 +48,10 @@ Vì hộp bất biến, rollback là dán nhãn lên hộp cũ: không build, kh
 | 5 | `dce878c4e1e7` | 2 048 MB | v1 | Trở lại 2 048 MB; là hộp mới dù trùng cấu hình hộp 2 |
 | 6 | `8a31e3ba7ab2` | 2 048 MB | v1 | Pha init có hạn giờ ([`sizing.md`](sizing.md) L8); hộp cũ trong canary v1 → v3 ([`deploy_strategies.md`](deploy_strategies.md) mục 7) |
 | 7 | `8a31e3ba7ab2` | 2 048 MB | v3 | Hộp mới trong canary v1 → v3 |
-| 8 | `c0f79ff285f0` | 2 048 MB | v3 | `servers` trong OpenAPI là URL tương đối (Swagger UI gọi đúng host). Nhãn `challenger`, nhận 20% của `live` |
-| 9 | `c0f79ff285f0` | 2 048 MB | v1 | Nhãn `live` |
+| 8 | `c0f79ff285f0` | 2 048 MB | v3 | `servers` trong OpenAPI là URL tương đối (Swagger UI gọi đúng host) |
+| 9 | `c0f79ff285f0` | 2 048 MB | v1 | |
+| 10 | `0d994cf406c3` | 2 048 MB | v1 | Job bất đồng bộ: thêm `JOBS_TABLE`, `JOBS_QUEUE_URL`, `JOB_TTL_DAYS` ([`async_jobs.md`](async_jobs.md)). Nhãn `live` |
+| 11 | `0d994cf406c3` | 2 048 MB | v3 | Nhãn `challenger`, nhận 20% của `live` |
 
 Hộp 5 cho thấy Lambda đóng hộp theo thay đổi của `$LATEST`, không tìm hộp cũ trùng cấu hình. Việc tìm hộp cũ để dùng lại là của `make aws-promote`.
 
@@ -106,7 +108,7 @@ sequenceDiagram
 
 **Thứ tự ưu tiên khi tìm hộp.** Hộp đang mang nhãn đã có environment ấm; dùng lại nó tránh cold start không cần thiết. Hộp cũ hơn chỉ dùng khi không có hộp đang mang nhãn nào phù hợp, vd. rollback.
 
-Một lần promote có thể đóng hai hộp, khi cả `@champion` và `@challenger` đều chưa có hộp khớp cấu hình hiện tại. Nếu image không đổi, hộp của `@champion` đóng trước. Nếu image đổi, apply ở bước 3 đã đóng một hộp với image mới và model đang nằm ở `$LATEST` (`latest_model_version`), rồi bước 4–5 đóng hộp cho model còn lại. Hộp 8 và 9 là trường hợp này: `$LATEST` đang giữ v3, nên hộp 8 (v3) đóng ở bước 3, hộp 9 (v1) đóng ở bước 4 cho `live`. Mỗi hộp là một lần apply; `ARGS=--auto-approve` bỏ bước Terraform hỏi lại.
+Một lần promote có thể đóng hai hộp, khi cả `@champion` và `@challenger` đều chưa có hộp khớp cấu hình hiện tại. Nếu image không đổi, hộp của `@champion` đóng trước. Nếu image đổi, apply ở bước 3 đã đóng một hộp với image mới và model đang nằm ở `$LATEST` (`latest_model_version`), rồi bước 4–5 đóng hộp cho model còn lại. Hộp 8 và 9 là trường hợp này: `$LATEST` đang giữ v3, nên hộp 8 (v3) đóng ở bước 3, hộp 9 (v1) đóng ở bước 4 cho `live`. Hộp 10 và 11 thì ngược lại: `$LATEST` giữ v1, hộp 10 (v1) đóng ở bước 3 và mang `live`, hộp 11 (v3) đóng ở bước 5 cho `challenger`. Mỗi hộp là một lần apply; `ARGS=--auto-approve` bỏ bước Terraform hỏi lại.
 
 ## 4. Các tình huống thường gặp
 

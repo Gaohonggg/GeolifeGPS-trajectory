@@ -187,7 +187,7 @@ Function URL của alias `challenger` dùng `AWS_IAM`: không có statement cho 
 | Invoke mode | `BUFFERED` (trả response một lần) |
 | Gọi | `make aws-call-challenger P=<path> [M=GET]` |
 
-Hiện tại: `live` → version 9 (registry v1), chia 20% sang version 8 (registry v3); `challenger` → version 8.
+Hiện tại: `live` → version 10 (registry v1), chia 20% sang version 11 (registry v3); `challenger` → version 11.
 
 ## 7. `app`: HTTP API
 

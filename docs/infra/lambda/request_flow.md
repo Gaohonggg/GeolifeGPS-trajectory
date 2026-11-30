@@ -212,10 +212,10 @@ Máy dev gọi thẳng version của `@challenger` mà không qua API Gateway v�
 make aws-call-challenger P=/v1/users/5/predictions
   curl ký SigV4 (credential của profile) ─► https://<id>.lambda-url.ap-southeast-1.on.aws/v1/users/5/predictions
   Lambda kiểm chữ ký và quyền lambda:InvokeFunctionUrl (không hợp lệ: 403, code không chạy)
-  ─► alias challenger ─► Lambda version 8 ─► bước 3–6 như trên
+  ─► alias challenger ─► Lambda version 11 ─► bước 3–6 như trên
 ```
 
-Function URL gửi event cùng định dạng payload v2 như HTTP API, nên handler, Mangum và FastAPI xử lý y hệt. Khác biệt: không có throttling của stage, không có access log của API Gateway, timeout là timeout của function (29 giây). Alias `challenger` và `live` trỏ cùng version 8 thì dùng chung environment của version đó: gọi thử qua Function URL làm ấm environment cho phần 20% traffic của `live`.
+Function URL gửi event cùng định dạng payload v2 như HTTP API, nên handler, Mangum và FastAPI xử lý y hệt. Khác biệt: không có throttling của stage, không có access log của API Gateway, timeout là timeout của function (29 giây). Alias `challenger` và `live` trỏ cùng version 11 thì dùng chung environment của version đó: gọi thử qua Function URL làm ấm environment cho phần 20% traffic của `live`.
 
 ## 6. Kiểm tra handler ở local
 

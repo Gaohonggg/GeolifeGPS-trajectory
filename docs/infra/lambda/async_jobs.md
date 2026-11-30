@@ -135,4 +135,35 @@ API_URL=$(make -s aws-url) uv run pytest -m integration   # contract của 4 end
 make aws-dlq                                       # số message trong hàng đợi và DLQ
 ```
 
-Kiểm DLQ trên AWS: đặt tạm `POINTS_URI` của worker sang một prefix không có quyền đọc (S3 trả `403`, tức `data_unavailable`), gửi một job, chờ 3 lần nhận (~1,5 phút với 30 / 60 giây chờ), rồi xem job `failed` và `make aws-dlq` báo 1 message trong DLQ. Kiểm message trùng: gửi lại `{"job_id": "<id của job đã succeeded>"}` bằng `aws sqs send-message`; log của worker ghi `skipped` và item không đổi.
+Kiểm message trùng và DLQ: gửi thẳng vào hàng đợi bằng `aws sqs send-message` (cần `sqs:SendMessage`, profile admin có quyền này) một message mang `job_id` của job đã `succeeded`, một message không phải JSON và một message mang `job_id` không có trong bảng, rồi đọc log của worker và `make aws-dlq`.
+
+### Kết quả trên AWS
+
+Đo ngày 2026-11-30, image `0d994cf406c3`, worker chạy registry v1 (`stay_point` v1), 2 048 MB.
+
+**Một job mỗi user** (`make aws-job`, worker đã ấm):
+
+| User | Số điểm | Nhận `202` (ms) | Chờ trong hàng đợi (s) | Xử lý (s) | Tổng phía server (s) | Phía client, poll 0,5 giây (s) | So với sync |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 83 (trung vị) | 34 960 | 243 | 0,04 | 0,30 | 0,34 | 0,90 | Khớp |
+| 14 (phân vị 90) | 388 211 | 260 | 0,06 | 0,79 | 0,84 | 1,51 | Khớp |
+| 153 (lớn nhất) | 2 156 929 | 178 | 0,04 | 4,61 | 4,65 | 4,85 | Khớp |
+
+Khi worker ấm và hàng đợi rỗng, event source mapping giao message sau khoảng 0,05 giây; phần chênh giữa phía client và phía server là khoảng poll.
+
+**Message trùng, message hỏng, job lạ:**
+
+| Gửi | Worker | Kết quả |
+| --- | --- | --- |
+| `job_id` của job 83 đã `succeeded` | Log `skipped: not claimable`, chạy 9 ms | Item không đổi (`attempts = 1`); model không chạy lại |
+| `khong-phai-json` | Log `has no job_id` 3 lần trong cùng một giây (visibility 0 sau mỗi lần) | Vào DLQ sau lần nhận thứ 3; `make aws-dlq` báo 1 message |
+| `job_id` không có trong bảng | Log `skipped` | Message bị xoá, không vào DLQ |
+
+Message hỏng của lần kiểm này nằm lại trong DLQ tới khi hết 14 ngày giữ.
+
+**Cold start ngay sau khi đổi image.** Lần init đầu của function API và của worker trên image mới đều chạm trần 10 giây của pha init: import mất 16,7 giây ở worker (4,3 giây ở environment dựng sau đó), vì Lambda tải dần các lớp của image mới trong lần đầu. Hệ quả khác nhau ở hai đường:
+
+- Sync: hai request đầu (`/v1/health`, `POST /predictions`) bị API Gateway cắt ở 30 giây (`503`), một request khác chờ model 15,2 giây.
+- Async: job đầu tiên chạy 42,7 giây (gồm cả init lại trong lần gọi), vẫn dưới timeout 120 giây của worker, nên `succeeded` ở lần thử đầu; client chỉ thấy job chờ lâu hơn.
+
+**Long polling khi rảnh.** Metric `NumberOfEmptyReceives` của hàng đợi: 51 lần nhận rỗng trong 5 phút đầu sau khi tạo event source mapping.
