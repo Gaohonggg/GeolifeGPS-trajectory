@@ -24,7 +24,7 @@ Trang này đo hai cách gọi dưới cùng một tải và rút ra khi nào d�
 | | |
 | --- | --- |
 | **Ngày, image** | 2026-11-30; image `0d994cf406c3` |
-| **Script** | [`loadtest/locustfile.py`](../../../loadtest/locustfile.py) (Locust 2.47, một process), [`scripts/load_test.py`](../../../scripts/load_test.py) (`make aws-load`) |
+| **Script** | [`measure_aws/locustfile.py`](../../../measure_aws/locustfile.py) (Locust 2.47, một process), [`measure_aws/load_test.py`](../../../measure_aws/load_test.py) (`make aws-load`) |
 | **Sync** | Alias `live`: Lambda version 10 (`stay_point` v1) nhận 80%, version 11 (`dbscan` v1, canary) nhận 20%. Bảng sync lấy latency của `stay_point`, model mà worker chạy; `dbscan` ở mục 3.3 |
 | **Async** | Worker chạy `stay_point` v1; poll mỗi 1 giây |
 | **Giới hạn** | Throttling của stage 30 request/giây, burst 60; reserved concurrency của `geolife-api` 30; worker tối đa 10 cùng lúc (`maximum_concurrency`); RAM 2 048 MB cho cả hai function |
@@ -37,7 +37,7 @@ Trang này đo hai cách gọi dưới cùng một tải và rút ra khi nào d�
 ```bash
 make aws-load                        # 12 tổ hợp + hai lần gửi dồn, khoảng 20 phút
 make aws-load ARGS="--levels --burst 100"   # chỉ hai lần gửi dồn
-uv run python scripts/load_test.py report loadtest/results/<thời điểm>   # tính lại bảng từ kết quả thô
+uv run python measure_aws/load_test.py report measure_aws/results/<thời điểm>   # tính lại bảng từ kết quả thô
 ```
 
 ## 3. Kết quả theo mức đồng thời

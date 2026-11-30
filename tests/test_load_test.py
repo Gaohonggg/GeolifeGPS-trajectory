@@ -1,11 +1,11 @@
-"""Phần tính số liệu của scripts/load_test.py: phân vị và concurrency từ dòng REPORT."""
+"""Phần tính số liệu của measure_aws/load_test.py: phân vị và concurrency từ dòng REPORT."""
 from __future__ import annotations
 
 import importlib.util
 
 from geolife.paths import ROOT
 
-_spec = importlib.util.spec_from_file_location("load_test", ROOT / "scripts" / "load_test.py")
+_spec = importlib.util.spec_from_file_location("load_test", ROOT / "measure_aws" / "load_test.py")
 load_test = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(load_test)
 

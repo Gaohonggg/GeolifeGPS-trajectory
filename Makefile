@@ -107,7 +107,7 @@ aws-job:        ## gửi một job qua HTTP API, poll tới khi xong, so với e
 
 aws-load:       ## load test sync và async (Locust), in bảng số liệu và vẽ biểu đồ: make aws-load [ARGS="--levels 1 20"]
 	@test -n "$(API_URL)" || { echo "stack app chưa có (make aws-promote)"; exit 1; }
-	API_URL=$(API_URL) uv run python scripts/load_test.py run --images docs/infra/lambda/images $(ARGS)
+	API_URL=$(API_URL) uv run python measure_aws/load_test.py run --images docs/infra/lambda/images $(ARGS)
 
 aws-dlq:        ## số message trong hàng đợi job và DLQ (đang hiện, đang được xử lý)
 	@for q in jobs_queue_url jobs_dlq_url; do \

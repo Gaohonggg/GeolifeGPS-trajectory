@@ -322,7 +322,7 @@ fields @timestamp, @logStream
 | sort @timestamp desc
 ```
 
-**Dự án dùng thế nào.** [`scripts/measure_lambda_latency.py`](../../../scripts/measure_lambda_latency.py) gửi request rồi đọc các dòng trên trong khoảng thời gian đó (`filter_log_events`). [`scripts/canary_check.py`](../../../scripts/canary_check.py) lấy Lambda version của từng request từ tên log stream chứa dòng `platform.report` của nó. Log group `/aws/lambda/geolife-api` tạo bằng Terraform trước function để đặt được retention (30 ngày); nếu để Lambda tự tạo, log giữ vô thời hạn.
+**Dự án dùng thế nào.** [`measure_aws/measure_lambda_latency.py`](../../../measure_aws/measure_lambda_latency.py) gửi request rồi đọc các dòng trên trong khoảng thời gian đó (`filter_log_events`). [`scripts/canary_check.py`](../../../scripts/canary_check.py) lấy Lambda version của từng request từ tên log stream chứa dòng `platform.report` của nó. Log group `/aws/lambda/geolife-api` tạo bằng Terraform trước function để đặt được retention (30 ngày); nếu để Lambda tự tạo, log giữ vô thời hạn.
 
 ---
 
@@ -399,7 +399,7 @@ Gọi không ký thì nhận `403`.
 
 ## 17. So latency giữa hai version phải tách cold start
 
-**Là gì.** Mỗi version có environment riêng; mỗi environment mới mất 9–13 giây cho request đầu ([sizing.md](sizing.md) L8), trong khi request khi ấm của user trung vị mất khoảng 0,4 giây.
+**Là gì.** Mỗi version có environment riêng; mỗi environment mới mất 9–13 giây cho request đầu ([sizing.md](sizing.md) L3), trong khi request khi ấm của user trung vị mất khoảng 0,4 giây.
 
 **Vì sao cần.** Version mới nhận ít traffic hơn (20%), nên tỉ lệ request có cold start của nó cao hơn version cũ. Ví dụ 100 request tuần tự: version cũ có 1 cold start trên 80 request, version mới có 1 trên 20. Một request 10 giây trong 20 request đủ đẩy p95 của version mới lên gần 10 giây; so p95 gộp thì version mới luôn thua, dù khi ấm hai version ngang nhau.
 
@@ -413,7 +413,7 @@ Gọi không ký thì nhận `403`.
 
 **Là gì.** Cold start là thời gian request phải chờ một environment mới chạy xong pha init. Nó xảy ra ở request đầu tiên sau khi alias chuyển sang version mới, khi số request đồng thời tăng vượt số environment đang có, hoặc sau một thời gian không có request.
 
-**Số đo trên Lambda** (1 769–3 008 MB, [sizing.md](sizing.md) L6):
+**Số đo trên Lambda** (1 769–3 008 MB, [sizing.md](sizing.md) L1):
 
 | Phần | Thời gian | Thuộc về |
 | --- | --- | --- |
@@ -443,7 +443,7 @@ Image vừa push lần đầu: [init 10 s → bị dừng][init lại > 29 s →
 
 Lần init lại nhanh hơn lần đầu (6–7 giây) vì file của image đã được đọc và cache một lần.
 
-**Ví dụ.** Ở 2 048 MB, cùng một cấu hình, một lần đo có 3 trên 6 environment quá trần, lần sau 0 trên 6 ([sizing.md](sizing.md) L6): init dao động sát trần nên không mức RAM nào tránh chắc chắn được.
+**Ví dụ.** Ở 2 048 MB, cùng một cấu hình, một lần đo có 3 trên 6 environment quá trần, lần sau 0 trên 6 ([sizing.md](sizing.md) L1): init dao động sát trần nên không mức RAM nào tránh chắc chắn được.
 
 ## 20. Init có hạn giờ
 
@@ -469,7 +469,7 @@ Request đầu tiên:                                                           
 
 **Chọn hạn 8,5 giây.** Hạn tính từ lúc import module handler. Cộng khoảng 0,3 giây trước đó (khởi động Python, `awslambdaric`) là khoảng 8,8 giây, còn dư hơn 1 giây so với trần cho dao động giữa các lần init. Hạn đặt qua biến môi trường `INIT_BUDGET_S`.
 
-**Kết quả đo** ([sizing.md](sizing.md) L8): không init nào quá trần, kể cả lần đầu chạy image vừa push; client chờ 9–13 giây thay vì 17–18 giây.
+**Kết quả đo** ([sizing.md](sizing.md) L3): không init nào quá trần, kể cả lần đầu chạy image vừa push; client chờ 9–13 giây thay vì 17–18 giây.
 
 **Giới hạn.** Cách này không làm cold start ngắn hơn tổng thời gian import và nạp model (khoảng 10 giây); nó chỉ loại bỏ trường hợp init hai lần. Muốn ngắn hơn thì xem mục 21.
 
@@ -528,7 +528,7 @@ Mỗi dòng của `importtime.log` có thời gian riêng (`self`) và thời gi
 
 ### 21.5 Quy trình khi tối ưu
 
-1. Đo hiện trạng: `uv run python scripts/measure_lambda_latency.py --url $(make -s aws-url)` ngay sau khi alias chuyển sang version mới (pha cold start chỉ đo được lúc này).
+1. Đo hiện trạng: `uv run python measure_aws/measure_lambda_latency.py --url $(make -s aws-url)` ngay sau khi alias chuyển sang version mới (pha cold start chỉ đo được lúc này).
 2. Xác định phần lớn nhất trong bảng ở mục 18 (log `importS`, `downloadS`, `loadS`, `warmUpS`).
-3. Với import: đo `-X importtime` trong image, sửa, đo lại ở local trước khi push.
+3. Với import: đo `-X importtime` trong image để tìm module chậm, sửa.
 4. Deploy, đo lại bằng bước 1, ghi số vào [sizing.md](sizing.md).

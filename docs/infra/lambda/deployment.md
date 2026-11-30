@@ -43,10 +43,10 @@ Vì hộp bất biến, rollback là dán nhãn lên hộp cũ: không build, kh
 | --- | --- | --- | --- | --- |
 | 1 | `0194a06c8733` | 2 048 MB | v1 | Lần deploy đầu |
 | 2 | `dce878c4e1e7` | 2 048 MB | v1 | Thêm log thời gian của pha init |
-| 3 | `dce878c4e1e7` | 3 008 MB | v1 | Đo chọn RAM ([`sizing.md`](sizing.md) L6, L7) |
+| 3 | `dce878c4e1e7` | 3 008 MB | v1 | Đo chọn RAM ([`sizing.md`](sizing.md) L1, L2) |
 | 4 | `dce878c4e1e7` | 1 769 MB | v1 | Đo chọn RAM |
 | 5 | `dce878c4e1e7` | 2 048 MB | v1 | Trở lại 2 048 MB; là hộp mới dù trùng cấu hình hộp 2 |
-| 6 | `8a31e3ba7ab2` | 2 048 MB | v1 | Pha init có hạn giờ ([`sizing.md`](sizing.md) L8); hộp cũ trong canary v1 → v3 ([`deploy_strategies.md`](deploy_strategies.md) mục 7) |
+| 6 | `8a31e3ba7ab2` | 2 048 MB | v1 | Pha init có hạn giờ ([`sizing.md`](sizing.md) L3); hộp cũ trong canary v1 → v3 ([`deploy_strategies.md`](deploy_strategies.md) mục 7) |
 | 7 | `8a31e3ba7ab2` | 2 048 MB | v3 | Hộp mới trong canary v1 → v3 |
 | 8 | `c0f79ff285f0` | 2 048 MB | v3 | `servers` trong OpenAPI là URL tương đối (Swagger UI gọi đúng host) |
 | 9 | `c0f79ff285f0` | 2 048 MB | v1 | |

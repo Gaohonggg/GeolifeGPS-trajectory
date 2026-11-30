@@ -121,7 +121,6 @@ Phân biệt được `404` với `503` cần `s3:ListBucket` trên prefix `data
 | Tổng số điểm | 24 091 430, bằng nguồn |
 | Tổng kích thước | 633,7 MB (nguồn `points.parquet`: 604,8 MB) |
 | Kích thước một file | Nhỏ nhất 2,5 KB, trung vị 0,90 MB, lớn nhất 61,0 MB (user 153) |
-| Thời gian dựng ở local | 6,2 giây |
 | RAM đỉnh khi dựng | 1,85 GB (đọc cả bảng nguồn vào RAM rồi cắt theo user, không copy) |
 
 ### D2. Byte và số GET mỗi request

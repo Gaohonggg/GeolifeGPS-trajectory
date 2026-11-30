@@ -22,7 +22,8 @@ Từ quỹ đạo GPS của bộ [GeoLife Trajectories 1.3](https://www.microsof
 | `docs/` | Tài liệu, đọc theo thứ tự bên dưới; `openapi.yaml` là contract của API |
 | `src/geolife_api/` | API theo contract `docs/openapi.yaml`: đọc điểm của user qua một nguồn điểm (`service.PointStore`, hiện thực là `points.S3PointStore` trên S3 hoặc thư mục local), chạy model version nạp từ MLflow registry trên Databricks hoặc bản phát hành trên S3 (`main` là phần HTTP, `service` là logic). `export_points` dựng điểm theo user cho API và upload lên S3; `lambda_handlers` là handler trên AWS Lambda (`api`: event của API Gateway → app FastAPI qua Mangum; `worker`: job từ hàng đợi SQS); `jobs`, `worker` là bảng / hàng đợi job và worker chạy job |
 | `docker/` | `api.Dockerfile`: image của API trên Lambda (`linux/arm64`, chỉ chứa `geolife_api`) |
-| `scripts/` | `promote.py`: đổi alias `@champion` / `@challenger` trên registry thành Lambda version cho alias `live` / `challenger` (phát hành lên S3 và đóng Lambda version nếu thiếu); `canary_check.py`: đo một canary qua HTTP API theo Lambda version; `run_job.py`: gửi một job, poll, so với response sync; `load_test.py`: load test sync và async bằng kịch bản Locust trong `loadtest/`, đọc log Lambda, in bảng số liệu ([`sync_vs_async.md`](docs/infra/lambda/sync_vs_async.md)); `measure_lambda_memory.py`, `measure_lambda_latency.py`: đo RAM, cold start, thời gian request |
+| `scripts/` | `promote.py`: đổi alias `@champion` / `@challenger` trên registry thành Lambda version cho alias `live` / `challenger` (phát hành lên S3 và đóng Lambda version nếu thiếu); `canary_check.py`: đo một canary qua HTTP API theo Lambda version; `run_job.py`: gửi một job, poll, so với response sync |
+| `measure_aws/` | Phép đo trên AWS: hàm dùng chung (`aws.py`, `load_test.py` + `locustfile.py` cho load test, `measure_lambda_latency.py`) và notebook đo (`monitoring.ipynb`); bảng và hình trong `docs/infra/lambda/` lấy từ đây. Kết quả thô ở `measure_aws/results/` (không commit) |
 | `infra/` | Terraform, mỗi thư mục một stack: `bootstrap` (bucket state), `foundation` (bucket artifacts, ECR, budget), `app` (function Lambda, alias `live` / `challenger`, Function URL, HTTP API, hàng đợi SQS, bảng DynamoDB, function worker) |
 | `.env.example` | Biến môi trường ở local (token Databricks, MLflow); `make env` copy thành `.env` (không commit) |
 | `tests/` | `test_parity` (chạy từng user, đọc từ `points.parquet` và từ bản dựng cho API, khớp kết quả chạy hàng loạt), `test_mlflow_model`, `test_publish`, `test_export_points`, `api/` (HTTP với nguồn điểm / model giả; handler Lambda với event mẫu của API Gateway; `S3PointStore`; job và worker với DynamoDB / SQS giả của moto), `integration/` (với API đang chạy, theo `API_URL`) |
@@ -86,22 +87,14 @@ ký (hiện tại: 1 = `stay_point` v1, 2 = `stay_point` v2, 3 = `dbscan` v1, 4 
 version hiện có).
 
 
-## API ở local
+## Dữ liệu điểm cho API
 
-Dựng điểm theo user cho API từ `data/preprocess/v_1/` (ghi vào `data/serving/v_1/`), rồi chạy API ở
-`http://localhost:8000` (`MODEL_URI` và biến Databricks đọc từ `.env`):
-
-```bash
-make serving-points
-```
+Dựng điểm theo user từ `data/preprocess/v_1/` rồi upload lên `s3://geolife-<account_id>-artifacts/data/serving/v_1/`;
+chi tiết ở [`docs/infra/lambda/serving_data.md`](docs/infra/lambda/serving_data.md):
 
 ```bash
-make api
+make aws-export-points
 ```
-
-`make aws-export-points` upload bản dựng lên `s3://geolife-<account_id>-artifacts/data/serving/v_1/`; chi tiết ở
-[`docs/infra/lambda/serving_data.md`](docs/infra/lambda/serving_data.md). `make api POINTS_URI=s3://geolife-<account_id>-artifacts/data/serving/v_1`
-đọc điểm từ S3 thay cho thư mục local; `API_URL=http://localhost:8000 uv run pytest -m integration` kiểm API đang chạy.
 
 ## Image của API
 
@@ -127,3 +120,17 @@ make aws-promote
 (API Gateway gọi) lên Lambda version của `@champion` và chia `canary_weight` % (`infra/app/canary.auto.tfvars`) sang
 Lambda version của `@challenger`. Kiểm tra bằng `make aws-smoke` và `make aws-canary-check`; chặn mọi request bằng
 `make aws-pause`. Quy trình đầy đủ ở [`docs/infra/lambda/deployment.md`](docs/infra/lambda/deployment.md).
+
+## Chạy ở local
+
+Local chỉ dùng để kiểm code chạy được; mọi số đo trong `docs/` lấy trên AWS (`measure_aws/`).
+
+```bash
+make test
+```
+
+Chạy API ở `http://localhost:8000` với điểm dựng ở `data/serving/v_1/` (`make serving-points`) và `MODEL_URI` trong `.env`:
+
+```bash
+make api
+```

@@ -23,5 +23,5 @@ infra/**/terraform.tfvars
 # trạng thái tạm dừng của stack app, ghi bởi make aws-pause / aws-resume
 infra/app/pause.auto.tfvars
 
-# kết quả thô của load test (scripts/load_test.py); số liệu tổng hợp ghi ở docs/infra/lambda/sync_vs_async.md
-loadtest/results/
+# kết quả thô của các phép đo trên AWS (measure_aws/); bảng và hình tổng hợp ghi ở docs/infra/lambda/
+measure_aws/results/

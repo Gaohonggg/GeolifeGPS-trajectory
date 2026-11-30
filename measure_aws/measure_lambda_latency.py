@@ -1,6 +1,6 @@
 """Đo cold start và thời gian request của API trên Lambda qua HTTP API.
 
-    uv run python scripts/measure_lambda_latency.py --url <url của HTTP API> [--cold 6] [--users 83 14 153] [--repeat 4]
+    uv run python measure_aws/measure_lambda_latency.py --url <url của HTTP API> [--cold 6] [--users 83 14 153] [--repeat 4]
 
 Hai pha:
 1. Cold start: gửi `--cold` request đồng thời (user đầu tiên trong `--users`) để Lambda dựng environment mới. Pha này

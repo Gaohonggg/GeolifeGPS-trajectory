@@ -217,8 +217,6 @@ make aws-call-challenger P=/v1/users/5/predictions
 
 Function URL gửi event cùng định dạng payload v2 như HTTP API, nên handler, Mangum và FastAPI xử lý y hệt. Khác biệt: không có throttling của stage, không có access log của API Gateway, timeout là timeout của function (29 giây). Alias `challenger` và `live` trỏ cùng version 11 thì dùng chung environment của version đó: gọi thử qua Function URL làm ấm environment cho phần 20% traffic của `live`.
 
-## 6. Kiểm tra handler ở local
+## 6. Test của handler
 
 Handler được kiểm mà không cần AWS: test tạo event giống bước 2 rồi gọi thẳng `handler(event, context)` với nguồn điểm và model giả ([`tests/api/test_lambda_handler.py`](../../../tests/api/test_lambda_handler.py)). Test kiểm mã trả về và body theo contract (health, dự đoán, user không tồn tại, `start` sai định dạng, khoảng thời gian ngược, path lạ) và header `x-cold-start` chỉ có ở response đầu tiên.
-
-Image được kiểm bằng `scripts/measure_lambda_memory.py`: chạy container từ image, nạp model thật từ S3 và gọi handler bằng event HTTP API v2 (cách chạy và kết quả ở [`sizing.md`](sizing.md)).

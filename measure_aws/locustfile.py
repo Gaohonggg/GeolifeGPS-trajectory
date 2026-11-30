@@ -1,6 +1,6 @@
-"""Kịch bản Locust cho so sánh sync và async (scripts/load_test.py chạy file này, mỗi lần một lớp user).
+"""Kịch bản Locust cho so sánh sync và async (measure_aws/load_test.py chạy file này, mỗi lần một lớp user).
 
-    LOAD_GROUP=light LOAD_OUT=out.jsonl locust -f loadtest/locustfile.py --headless -u 5 -r 5 -t 60s \
+    LOAD_GROUP=light LOAD_OUT=out.jsonl locust -f measure_aws/locustfile.py --headless -u 5 -r 5 -t 60s \
         --host <url> SyncUser
 
 - `SyncUser`: gọi `POST /v1/users/{id}/predictions` liên tục, không nghỉ giữa hai request (closed-loop).
@@ -9,7 +9,7 @@
 Bị từ chối (`429` throttling, `503` reserved concurrency) thì chờ `LOAD_BACKOFF_S` giây rồi thử lại, như một client
 có backoff; không chờ thì user quay vòng hàng trăm request mỗi giây và chỉ đo được tốc độ API Gateway từ chối.
 
-Mỗi request ghi một dòng JSON vào `LOAD_OUT`; thống kê tính ở scripts/load_test.py, không dùng bảng của Locust.
+Mỗi request ghi một dòng JSON vào `LOAD_OUT`; thống kê tính ở measure_aws/load_test.py, không dùng bảng của Locust.
 """
 from __future__ import annotations
 

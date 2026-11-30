@@ -1,12 +1,12 @@
 """Load test sync và async trên HTTP API: chạy Locust theo từng tổ hợp, đọc log Lambda, in bảng số liệu.
 
-    uv run python scripts/load_test.py run [--modes sync async] [--groups light heavy] [--levels 1 5 20]
+    uv run python measure_aws/load_test.py run [--modes sync async] [--groups light heavy] [--levels 1 5 20]
                                            [--duration 60] [--burst 100]
     (`--levels` không kèm giá trị: chỉ chạy hai lần gửi dồn)
-    uv run python scripts/load_test.py report loadtest/results/<thời điểm>
+    uv run python measure_aws/load_test.py report measure_aws/results/<thời điểm>
 
-`run` ghi vào `loadtest/results/<thời điểm>/`:
-- `<mode>_<group>_<level>.jsonl`: mỗi request một dòng (loadtest/locustfile.py); `runs.json`: khung giờ mỗi lần chạy.
+`run` ghi vào `measure_aws/results/<thời điểm>/`:
+- `<mode>_<group>_<level>.jsonl`: mỗi request một dòng (measure_aws/locustfile.py); `runs.json`: khung giờ mỗi lần chạy.
 - `<...>.lambda.json`: dòng `platform.report` của function trong khung giờ đó (thời gian chạy, init, RAM).
 - `sync_burst_<n>.jsonl`: n request sync nặng gửi cùng lúc, không thử lại.
 - `burst_<n>.jsonl`: trạng thái cuối của từng job trong lần gửi dồn n job nặng, đọc thẳng từ DynamoDB.
@@ -35,8 +35,8 @@ import boto3
 import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCUSTFILE = ROOT / "loadtest" / "locustfile.py"
-RESULTS = ROOT / "loadtest" / "results"
+LOCUSTFILE = ROOT / "measure_aws" / "locustfile.py"
+RESULTS = ROOT / "measure_aws" / "results"
 APP_DIR = ROOT / "infra" / "app"
 FUNCTIONS = {"sync": "geolife-api", "async": "geolife-worker"}
 # CloudWatch Logs nhận dòng REPORT trễ vài chục giây sau lần gọi
@@ -70,19 +70,26 @@ def lambda_reports(logs, function: str, start: float, end: float) -> list[dict]:
     return out
 
 
-def run_locust(mode: str, group: str, level: int, duration: int, url: str, out: Path) -> None:
+def start_locust(mode: str, group: str, level: int, duration: int, url: str, out: Path) -> subprocess.Popen:
+    """Chạy Locust ở process riêng, không chờ; `terminate()` để dừng sớm."""
     env = os.environ | {"LOAD_GROUP": group, "LOAD_OUT": str(out)}
     log = out.with_suffix(".locust.log").open("w")   # bảng tổng kết và lỗi của Locust
     cls = "SyncUser" if mode == "sync" else "AsyncUser"
     # stop-timeout: user đang giữa chừng được làm xong request / job hiện tại thay vì bị cắt
-    subprocess.run(["locust", "-f", str(LOCUSTFILE), "--headless", "-u", str(level), "-r", str(level),
-                    "-t", f"{duration}s", "--stop-timeout", "40" if mode == "sync" else "300",
-                    "--host", url, "--only-summary", "--loglevel", "WARNING", cls],
-                   env=env, check=True, stdout=subprocess.DEVNULL, stderr=log)
+    return subprocess.Popen(["locust", "-f", str(LOCUSTFILE), "--headless", "-u", str(level), "-r", str(level),
+                             "-t", f"{duration}s", "--stop-timeout", "40" if mode == "sync" else "300",
+                             "--host", url, "--only-summary", "--loglevel", "WARNING", cls],
+                            env=env, stdout=subprocess.DEVNULL, stderr=log)
+
+
+def run_locust(mode: str, group: str, level: int, duration: int, url: str, out: Path) -> None:
+    proc = start_locust(mode, group, level, duration, url, out)
+    if proc.wait() != 0:
+        raise subprocess.CalledProcessError(proc.returncode, "locust")
 
 
 def sync_burst(n: int, url: str, out: Path) -> None:
-    """Gửi n request sync của nhóm nặng cùng lúc, mỗi request một lần, ghi như loadtest/locustfile.py."""
+    """Gửi n request sync của nhóm nặng cùng lúc, mỗi request một lần, ghi như measure_aws/locustfile.py."""
     def call(i: int) -> dict:
         user = HEAVY[i % len(HEAVY)]
         t = time.time()
