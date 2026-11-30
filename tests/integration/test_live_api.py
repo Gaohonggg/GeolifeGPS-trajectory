@@ -40,6 +40,10 @@ def test_contract(case):
     response = case.call(timeout=120)
     # Xác thực chưa bật ở bước này (spec đã khai báo OAuth2), nên bỏ check "API bỏ qua auth"
     excluded = [ignored_auth]
+    if response.status_code == 400 and response.json() == {"message": "Bad Request"}:
+        # API Gateway tự trả 400 cho path có percent-encoding không giải mã được (vd. jobId "%25"), không chuyển tới
+        # app, nên body không theo contract
+        return
     if response.status_code == 400 and response.json()["error"]["code"] == "invalid_time_range":
         # start >= end hợp lệ theo schema (OpenAPI không diễn tả được ràng buộc giữa hai tham số) nhưng spec yêu cầu 400
         excluded.append(positive_data_acceptance)
@@ -51,13 +55,25 @@ def test_contract(case):
 
 
 def test_every_user_matches_batch_results():
-    """Mọi user có trong results/: kết quả của API khớp predictions.csv của đúng model version đang serve."""
+    """Mọi user có trong results/: kết quả của API khớp predictions.csv của model version trả response đó.
+
+    Khi đang canary, request của cùng một lần chạy rơi vào hai version, nên mỗi response so với kết quả của version
+    ghi trong chính response.
+    """
     first = httpx.post(f"{API_URL}/v1/users/5/predictions", timeout=120).json()
-    name, version = first["model"]["name"], first["model"]["version"]
-    want = expected_predictions(name, version).set_index(["user", "role"])
+    wants = {}
+
+    def want_for(model: dict):
+        key = (model["name"], model["version"])
+        if key not in wants:
+            wants[key] = expected_predictions(*key).set_index(["user", "role"])
+        return wants[key]
+
+    users = sorted(want_for(first["model"]).index.get_level_values("user").unique())
     with httpx.Client(base_url=f"{API_URL}/v1", timeout=300) as c:
-        for user in sorted(want.index.get_level_values("user").unique()):
+        for user in users:
             body = c.post(f"/users/{user}/predictions").json()
+            want = want_for(body["model"])
             for role in ("home", "office"):
                 got, exp = body[role], want.loc[(user, role)]
                 if isinstance(exp.abstain_reason, str):
