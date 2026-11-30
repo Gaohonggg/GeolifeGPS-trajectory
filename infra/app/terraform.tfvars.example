@@ -1,0 +1,2 @@
+# Sao thành terraform.tfvars (không commit) và điền email nhận cảnh báo.
+alert_email = "you@example.com"

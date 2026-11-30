@@ -34,7 +34,7 @@ GIT_SHA     = $(shell git rev-parse --short=12 HEAD)
 IMAGE       = geolife-api:$(GIT_SHA)
 
 .PHONY: aws-whoami aws-build aws-push aws-export-points aws-publish-model aws-promote aws-deploy aws-url aws-smoke \
-	aws-pause aws-resume aws-call-challenger aws-canary-check aws-job aws-dlq aws-load
+	aws-pause aws-resume aws-call-challenger aws-canary-check aws-job aws-dlq aws-load aws-dashboard aws-alarms
 
 aws-whoami:     ## tài khoản và user đang dùng
 	aws sts get-caller-identity
@@ -114,6 +114,13 @@ aws-dlq:        ## số message trong hàng đợi job và DLQ (đang hiện, đ
 		echo "$$q: $$(aws sqs get-queue-attributes --queue-url $$($(APP) output -raw $$q) \
 			--attribute-names ApproximateNumberOfMessages ApproximateNumberOfMessagesNotVisible \
 			--query 'Attributes' --output text)"; done
+
+aws-dashboard:  ## link dashboard geolife trên console CloudWatch
+	@echo "https://$(AWS_REGION).console.aws.amazon.com/cloudwatch/home?region=$(AWS_REGION)#dashboards/dashboard/geolife"
+
+aws-alarms:     ## trạng thái các alarm của dự án
+	@aws cloudwatch describe-alarms --alarm-name-prefix geolife- \
+		--query 'MetricAlarms[].[StateValue,AlarmName,StateUpdatedTimestamp]' --output table
 
 # Đặt reserved concurrency về 0 và tắt event source mapping bằng aws CLI để có hiệu lực ngay, không qua
 # terraform plan; ghi paused vào tfvars để make aws-deploy sau đó không bật lại.

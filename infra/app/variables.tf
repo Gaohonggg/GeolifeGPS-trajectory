@@ -132,3 +132,28 @@ variable "job_ttl_days" {
   type    = number
   default = 7
 }
+
+# ---- Cảnh báo và dashboard (observability.tf) ----
+
+variable "alert_email" {
+  type        = string
+  default     = null
+  description = "Email nhận cảnh báo qua SNS; đặt trong terraform.tfvars (không commit). null: không gửi email"
+}
+
+variable "alarm_latency_p95_ms" {
+  type        = number
+  default     = 10000
+  description = "Ngưỡng p95 latency của HTTP API; p95 khi ấm khoảng 2 giây, user nặng nhất chạy gần 10 giây, timeout 30 giây"
+}
+
+variable "alarm_5xx_rate_pct" {
+  type    = number
+  default = 1
+}
+
+variable "alarm_job_age_s" {
+  type        = number
+  default     = 600
+  description = "Tuổi tối đa của message cũ nhất trong hàng đợi job trước khi báo động"
+}
