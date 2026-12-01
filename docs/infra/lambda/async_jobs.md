@@ -113,7 +113,7 @@ Worker báo message cần giao lại bằng `{"batchItemFailures": [{"itemIdenti
 
 ## 6. Chạy và kiểm
 
-**Ở local** (moto giả DynamoDB và SQS, không gọi AWS): `uv run pytest tests/api/test_jobs.py`.
+**Test** (moto giả DynamoDB và SQS, không gọi AWS): `uv run pytest tests/api/test_jobs.py`.
 
 | Test | Kiểm |
 | --- | --- |

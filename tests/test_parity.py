@@ -1,4 +1,4 @@
-"""API chạy model cho từng user một; checkpoint 1 chạy hàng loạt. Hai cách phải cho cùng kết quả.
+"""API chạy model cho từng user một; `geolife.run` chạy hàng loạt. Hai cách phải cho cùng kết quả.
 
 Chạy lại 4 model version trên toàn bộ 182 user, mỗi lần một user, rồi so với results/ (dev + holdout).
 """

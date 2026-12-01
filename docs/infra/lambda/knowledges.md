@@ -10,6 +10,16 @@ Tài liệu ghi lại các concept đứng sau API trên AWS Lambda. Mỗi mục
 | D | 14–17 | Canary: alias có trọng số, metric theo version, Function URL, so latency |
 | E | 18–21 | Cold start và các cách giảm (đọc khi cần tối ưu) |
 
+Các chủ đề còn lại nằm cùng trang với phần hiện thực của chúng:
+
+| Chủ đề | Trang |
+| --- | --- |
+| Blue-green, canary, shadow: khác nhau thế nào, rủi ro, chi phí | [`deploy_strategies.md`](deploy_strategies.md) mục 1 |
+| Hàng đợi, visibility timeout, at-least-once, DLQ | [`../fargate/knowledges.md`](../fargate/knowledges.md) mục 4; [`async_jobs.md`](async_jobs.md) |
+| p50 / p95 / p99, throughput, closed-loop và open-loop; dùng sync hay async khi nào | [`sync_vs_async.md`](sync_vs_async.md) mục 1, 6 |
+| Bốn tín hiệu cần theo dõi, Embedded Metric Format, đặt alarm | [`monitoring.md`](monitoring.md) mục 1, 2, 4 |
+| Data drift, concept drift, PSI, số mẫu tối thiểu, mô phỏng drift trên dữ liệu tĩnh | [`drift.md`](drift.md) mục 1, 4, 6 |
+
 ## Bản đồ liên hệ
 
 ```mermaid
