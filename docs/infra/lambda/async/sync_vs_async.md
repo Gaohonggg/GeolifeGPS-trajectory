@@ -17,14 +17,14 @@ Trang này đo hai cách gọi dưới cùng một tải và rút ra khi nào d�
 
 **Phía client và phía server.** Thời gian sync đo ở client: gồm đường mạng từ máy đo (Việt Nam) tới Singapore, API Gateway và Lambda. Thời gian async lấy từ mốc của job (giờ của server): chờ trong hàng đợi = `started_at − created_at`, xử lý = `finished_at − started_at`, tới khi có kết quả = `finished_at − created_at`. Client chỉ biết job xong ở lần poll kế tiếp, nên thời gian phía client của async cộng thêm tối đa một khoảng poll.
 
-**Cold start khi tải tăng.** Tải tăng nhanh hơn số environment đang ấm thì Lambda dựng environment mới; request đầu của mỗi environment chờ pha init (nạp model từ S3, khoảng 7–9 giây, [`sizing.md`](sizing.md)).
+**Cold start khi tải tăng.** Tải tăng nhanh hơn số environment đang ấm thì Lambda dựng environment mới; request đầu của mỗi environment chờ pha init (nạp model từ S3, khoảng 7–9 giây, [`sizing.md`](../serving/sizing.md)).
 
 ## 2. Cách đo
 
 | | |
 | --- | --- |
 | **Ngày, image** | 2026-11-30; image `0d994cf406c3` |
-| **Script** | [`measure_aws/locustfile.py`](../../../measure_aws/locustfile.py) (Locust 2.47, một process), [`measure_aws/load_test.py`](../../../measure_aws/load_test.py) (`make aws-load`) |
+| **Script** | [`measure_aws/locustfile.py`](../../../../measure_aws/locustfile.py) (Locust 2.47, một process), [`measure_aws/load_test.py`](../../../../measure_aws/load_test.py) (`make aws-load`) |
 | **Sync** | Alias `live`: Lambda version 10 (`stay_point` v1) nhận 80%, version 11 (`dbscan` v1, canary) nhận 20%. Bảng sync lấy latency của `stay_point`, model mà worker chạy; `dbscan` ở mục 3.3 |
 | **Async** | Worker chạy `stay_point` v1; poll mỗi 1 giây |
 | **Giới hạn** | Throttling của stage 30 request/giây, burst 60; reserved concurrency của `geolife-api` 30; worker tối đa 10 cùng lúc (`maximum_concurrency`); RAM 2 048 MB cho cả hai function |
@@ -42,7 +42,7 @@ uv run python measure_aws/load_test.py report measure_aws/results/<thời điể
 
 ## 3. Kết quả theo mức đồng thời
 
-![p50 / p95 tới khi có kết quả theo số user đồng thời](images/sync_vs_async_latency.png)
+![p50 / p95 tới khi có kết quả theo số user đồng thời](../images/sync_vs_async_latency.png)
 
 Đường async là thời gian phía server (`finished_at − created_at`), chưa cộng khoảng poll.
 
@@ -59,7 +59,7 @@ p50 / p95 / p99: request `200` của `stay_point`, không tính request có cold
 | Nặng | 5 | 177 | 175 | `429`: 2 | 1,35 | 3,28 | 4,57 | 2,6 | 0 | 5 |
 | Nặng | 20 | 657 | 657 | | 1,37 | 3,21 | 4,56 | 9,9 | 5 (1,2–13,7) | 22 |
 
-Không request nào chạm 30 giây của API Gateway. RAM tối đa của một lần gọi: 1 429 MB ở các mức của nhóm nhẹ, 1 826 MB ở nhóm nặng, 20 đồng thời. Environment được dùng lại cho nhiều request nên RAM tính cả phần tích luỹ từ request trước ([`sizing.md`](sizing.md)), kể cả request trước lần đo.
+Không request nào chạm 30 giây của API Gateway. RAM tối đa của một lần gọi: 1 429 MB ở các mức của nhóm nhẹ, 1 826 MB ở nhóm nặng, 20 đồng thời. Environment được dùng lại cho nhiều request nên RAM tính cả phần tích luỹ từ request trước ([`sizing.md`](../serving/sizing.md)), kể cả request trước lần đo.
 
 ### 3.2 Async
 
@@ -97,7 +97,7 @@ Với user lớn, `dbscan` có p95 gấp đôi `stay_point`: so sync với async
 | Xong hết sau | 16,5 giây | 24,0 giây (gửi xong 100 job trong 1,4 giây) |
 | Concurrency | 30 environment | 10 worker, không cold start |
 
-![Số job đang chờ và đang chạy khi gửi dồn 100 job nặng](images/sync_vs_async_burst_queue.png)
+![Số job đang chờ và đang chạy khi gửi dồn 100 job nặng](../images/sync_vs_async_burst_queue.png)
 
 Hàng đợi lên 94 job trong khoảng 1 giây rồi giảm đều, throughput 4,2 job/s. Trong lúc hàng đợi còn job, số job đang chạy (theo mốc `started_at` / `finished_at`) có trung vị 6, nhiều nhất 9, dù concurrency theo dòng `REPORT` đạt 10: mốc của job không gồm phần mỗi lần gọi worker làm trước và sau khi chạy model (đọc, ghi DynamoDB), cũng không gồm khoảng event source mapping nhận message tiếp theo.
 
@@ -113,7 +113,7 @@ Hàng đợi lên 94 job trong khoảng 1 giây rồi giảm đều, throughput 
 
 **Throttling của stage không chính xác ở tải thấp.** Ba request sync nhận `429` khi tải chỉ 0,5–2,6 request/giây (access log: `latencyMs` 0, không tới Lambda), còn lần gửi dồn 100 request cùng lúc không bị `429` nào dù vượt burst 60. API Gateway áp throttling theo kiểu gần đúng; giới hạn cứng là reserved concurrency (`503` ngay khi đủ 30 environment). Client sync cần thử lại khi gặp `429` / `503` dù tải thấp.
 
-**RAM.** Lần gọi dùng nhiều RAM nhất lên 1 826 MB (sync, nặng, 20 đồng thời), cao hơn 1,5 GB đo ở [`sizing.md`](sizing.md) vì environment phục vụ liên tiếp nhiều user lớn. Mức 2 048 MB còn khoảng 220 MB dư.
+**RAM.** Lần gọi dùng nhiều RAM nhất lên 1 826 MB (sync, nặng, 20 đồng thời), cao hơn 1,5 GB đo ở [`sizing.md`](../serving/sizing.md) vì environment phục vụ liên tiếp nhiều user lớn. Mức 2 048 MB còn khoảng 220 MB dư.
 
 ## 6. Dùng cách nào khi nào
 

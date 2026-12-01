@@ -20,13 +20,14 @@ Từ quỹ đạo GPS của bộ [GeoLife Trajectories 1.3](https://www.microsof
 | `models_tuning/<tên>/v_<k>/` | `config.yaml` (tham số + version dữ liệu) + `tuning.ipynb` (cách chọn từng tham số, chạy trên `dev`) |
 | `results/data_v<n>/<tên>_v<k>/<split>/` | `predictions.csv`, `metrics.json` của một lần chạy |
 | `docs/` | Tài liệu, đọc theo thứ tự bên dưới; `openapi.yaml` là contract của API |
-| `src/geolife_api/` | API theo contract `docs/openapi.yaml`: đọc điểm của user qua một nguồn điểm (`service.PointStore`, hiện thực là `points.S3PointStore` trên S3 hoặc thư mục local), chạy model version nạp từ MLflow registry trên Databricks hoặc bản phát hành trên S3 (`main` là phần HTTP, `service` là logic). `export_points` dựng điểm theo user cho API và upload lên S3; `lambda_handlers` là handler trên AWS Lambda (`api`: event của API Gateway → app FastAPI qua Mangum; `worker`: job từ hàng đợi SQS); `jobs`, `worker` là bảng / hàng đợi job và worker chạy job; `monitoring` ghi dòng log dự đoán (log + metric EMF); `drift` là job drift (PSI so với baseline theo model version), `drift_scenarios` dựng bản dữ liệu điểm có user mô phỏng drift |
+| `src/geolife_api/` | Code chạy trên AWS Lambda (toàn bộ nội dung của image), theo contract `docs/openapi.yaml`. `app/`: app FastAPI (`main` là phần HTTP, `service` là logic), nạp model từ MLflow registry hoặc bản phát hành trên S3 (`model`), nguồn điểm (`points.S3PointStore` trên S3 hoặc thư mục local). `jobs/`: bảng / hàng đợi job (`store`) và worker (`worker`). `monitoring/`: dòng log dự đoán kèm metric EMF (`prediction_log`), job drift (`drift`). `lambda_handlers`: handler của function `api` (event của API Gateway → FastAPI qua Mangum) và `worker` (job từ hàng đợi SQS) |
+| `src/geolife_ops/` | Công cụ chạy ở máy dev, không vào image hay model: dựng điểm theo user cho API và upload lên S3 (`export_points`), dựng bản dữ liệu có user mô phỏng drift (`drift_scenarios`), dựng baseline drift (`drift_baseline`) |
 | `docker/` | `api.Dockerfile`: image của API trên Lambda (`linux/arm64`, chỉ chứa `geolife_api`) |
 | `scripts/` | `promote.py`: đổi alias `@champion` / `@challenger` trên registry thành Lambda version cho alias `live` / `challenger` (phát hành lên S3 và đóng Lambda version nếu thiếu); `canary_check.py`: đo một canary qua HTTP API theo Lambda version; `run_job.py`: gửi một job, poll, so với response sync |
 | `measure_aws/` | Phép đo trên AWS: hàm dùng chung (`aws.py`, `load_test.py` + `locustfile.py` cho load test, `measure_lambda_latency.py`) và notebook đo (`monitoring.ipynb`, `drift.ipynb`); bảng và hình trong `docs/infra/lambda/` lấy từ đây. Kết quả thô ở `measure_aws/results/` (không commit) |
 | `infra/` | Terraform, mỗi thư mục một stack: `bootstrap` (bucket state), `foundation` (bucket artifacts, ECR, budget), `app` (function Lambda, alias `live` / `challenger`, Function URL, HTTP API, hàng đợi SQS, bảng DynamoDB, function worker; alarm, SNS, dashboard; job drift theo lịch) |
 | `.env.example` | Biến môi trường ở local (token Databricks, MLflow); `make env` copy thành `.env` (không commit) |
-| `tests/` | `test_parity` (chạy từng user, đọc từ `points.parquet` và từ bản dựng cho API, khớp kết quả chạy hàng loạt), `test_mlflow_model`, `test_publish`, `test_export_points`, `test_drift_scenarios`, `api/` (HTTP với nguồn điểm / model giả; handler Lambda với event mẫu của API Gateway; `S3PointStore`; job và worker với DynamoDB / SQS giả của moto; dòng log dự đoán; PSI và job drift), `integration/` (với API đang chạy, theo `API_URL`) |
+| `tests/` | `test_parity` (chạy từng user, đọc từ `points.parquet` và từ bản dựng cho API, khớp kết quả chạy hàng loạt), `test_mlflow_model`, `test_publish`, `ops/` (`geolife_ops`: dựng và upload dữ liệu điểm), `api/` (HTTP với nguồn điểm / model giả; handler Lambda với event mẫu của API Gateway; `S3PointStore`; job và worker với DynamoDB / SQS giả của moto; dòng log dự đoán; PSI và job drift), `integration/` (với API đang chạy, theo `API_URL`) |
 | `data/` | Không commit. `Geolife_Trajectories/` là dữ liệu gốc; `preprocess/v_<n>/` là output của từng version preprocess; `serving/v_<n>/` là điểm theo user cho API: `v_1` dựng từ `preprocess/v_1/`, `v_2` là `v_1` cộng user mô phỏng drift |
 
 **Quản lý version:** preprocess và model đều có version riêng, mỗi version là một thư mục có `config.yaml`. Khi đã có kết quả dựa trên một version thì không
@@ -91,14 +92,14 @@ version hiện có).
 ## Dữ liệu điểm cho API
 
 Dựng điểm theo user từ `data/preprocess/v_1/` rồi upload lên `s3://geolife-<account_id>-artifacts/data/serving/v_1/`;
-chi tiết ở [`docs/infra/lambda/serving_data.md`](docs/infra/lambda/serving_data.md):
+chi tiết ở [`docs/infra/lambda/serving/serving_data.md`](docs/infra/lambda/serving/serving_data.md):
 
 ```bash
 make aws-export-points
 ```
 
 API đang đọc `data/serving/v_2/`: mọi file của `v_1` giữ nguyên, thêm hai bản biến đổi của mỗi user để thử phát hiện
-drift ([`docs/infra/lambda/drift.md`](docs/infra/lambda/drift.md) mục 6):
+drift ([`docs/infra/lambda/monitoring/drift.md`](docs/infra/lambda/monitoring/drift.md) mục 6):
 
 ```bash
 make aws-export-drift-points
@@ -116,7 +117,7 @@ make aws-push
 
 `aws-build` build `docker/api.Dockerfile` cho `linux/arm64`, tag theo git SHA; `aws-push` đẩy lên ECR và từ chối khi
 còn thay đổi chưa commit. Image chạy handler `geolife_api.lambda_handlers.api`
-([`docs/infra/lambda/request_flow.md`](docs/infra/lambda/request_flow.md)).
+([`docs/infra/lambda/serving/request_flow.md`](docs/infra/lambda/serving/request_flow.md)).
 
 ## API trên AWS
 
@@ -127,7 +128,7 @@ make aws-promote
 `aws-promote` đọc `@champion` / `@challenger` trên registry, phát hành lên S3 version nào chưa có, rồi đưa alias `live`
 (API Gateway gọi) lên Lambda version của `@champion` và chia `canary_weight` % (`infra/app/canary.auto.tfvars`) sang
 Lambda version của `@challenger`. Kiểm tra bằng `make aws-smoke` và `make aws-canary-check`; chặn mọi request bằng
-`make aws-pause`. Quy trình đầy đủ ở [`docs/infra/lambda/deployment.md`](docs/infra/lambda/deployment.md).
+`make aws-pause`. Quy trình đầy đủ ở [`docs/infra/lambda/release/deployment.md`](docs/infra/lambda/release/deployment.md).
 
 ## Chạy ở local
 

@@ -60,7 +60,7 @@ variable "data_version" {
   description = "Bản dữ liệu điểm theo user: s3://…/data/serving/v_<n>; v_2 = v_1 + user mô phỏng drift"
 }
 
-# 2 048 MB: request lớn nhất dùng tới 1,5 GB trên Lambda; 1 769 / 3 008 MB không nhanh hơn (docs/infra/lambda/sizing.md, L2).
+# 2 048 MB: request lớn nhất dùng tới 1,5 GB trên Lambda; 1 769 / 3 008 MB không nhanh hơn (docs/infra/lambda/serving/sizing.md, L2).
 variable "api_memory" {
   type    = number
   default = 2048
@@ -166,9 +166,9 @@ variable "drift_enabled" {
   description = "false: tắt lịch chạy job drift"
 }
 
-# Cửa sổ phải đủ dài để mỗi lần chạy có vài trăm dự đoán (docs/infra/lambda/drift.md mục 4). Traffic của API là các
-# đợt replay, mỗi đợt vài trăm request trong dưới 1 phút, nên 5 phút đã chứa trọn một đợt; traffic rải đều thì cửa sổ
-# phải dài theo lưu lượng. Cửa sổ dài hơn không đổi PSI của một đợt, chỉ kéo dài thời gian alarm còn kêu sau đợt đó.
+# Cửa sổ phải đủ dài để mỗi lần chạy có vài trăm dự đoán (docs/infra/lambda/monitoring/drift.md mục 4).
+# Traffic của API là các đợt replay, mỗi đợt vài trăm request trong dưới 1 phút, nên 5 phút đã chứa trọn một đợt;
+# traffic rải đều thì cửa sổ phải dài theo lưu lượng. Cửa sổ dài hơn không đổi PSI của một đợt, chỉ kéo dài thời gian alarm còn kêu sau đợt đó.
 variable "drift_rate_minutes" {
   type        = number
   default     = 1

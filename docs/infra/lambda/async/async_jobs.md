@@ -1,6 +1,6 @@
 # Job dự đoán bất đồng bộ: SQS, worker Lambda, DynamoDB
 
-Endpoint sync (`POST /v1/users/{id}/predictions`) chạy model ngay trong request: client giữ kết nối tới khi có kết quả, và API Gateway cắt request ở 30 giây. Endpoint async chỉ nhận job rồi trả `202` ngay; model chạy ở một function khác (worker), client đọc kết quả sau. Trang này mô tả thiết kế, các trường hợp lỗi và cách kiểm. Contract của hai endpoint nằm trong [`docs/openapi.yaml`](../../openapi.yaml).
+Endpoint sync (`POST /v1/users/{id}/predictions`) chạy model ngay trong request: client giữ kết nối tới khi có kết quả, và API Gateway cắt request ở 30 giây. Endpoint async chỉ nhận job rồi trả `202` ngay; model chạy ở một function khác (worker), client đọc kết quả sau. Trang này mô tả thiết kế, các trường hợp lỗi và cách kiểm. Contract của hai endpoint nằm trong [`docs/openapi.yaml`](../../../openapi.yaml).
 
 ## 1. Luồng
 
@@ -107,7 +107,7 @@ Worker báo message cần giao lại bằng `{"batchItemFailures": [{"itemIdenti
 | Job được claim lại sau | 150 giây | `worker_timeout + 30` (`JOB_STALE_S`) | Lớn hơn timeout của worker: lần chạy cũ chắc chắn đã dừng |
 | `batch_size` | 1 | Event source mapping | Mỗi lần gọi một job; lỗi của job này không làm job khác phải giao lại |
 | `maximum_concurrency` | 10 | `worker_max_concurrency` | Trần số worker chạy cùng lúc, thấp hơn reserved concurrency của API (30): khi tải dồn, job chờ trong hàng đợi thay vì chiếm concurrency của tài khoản, và thời gian chờ trong hàng đợi lộ rõ khi so với sync |
-| RAM của worker | 2 048 MB | `worker_memory` | Như function API ([`sizing.md`](sizing.md)) |
+| RAM của worker | 2 048 MB | `worker_memory` | Như function API ([`sizing.md`](../serving/sizing.md)) |
 | Giữ message | 4 ngày (hàng đợi), 14 ngày (DLQ) | `async.tf` | Message gửi lúc `make aws-pause` còn nằm lại để xử lý khi bật lại |
 | TTL của job | 7 ngày | `job_ttl_days` (`JOB_TTL_DAYS` của API) | |
 

@@ -1,6 +1,6 @@
 # Một request đi qua API Gateway, Lambda và FastAPI
 
-Trang này theo một request cụ thể từ lúc client gửi tới lúc nhận kết quả, nói rõ mỗi khâu nhận gì, làm gì, trả gì. Code: [`src/geolife_api/lambda_handlers.py`](../../../src/geolife_api/lambda_handlers.py) (handler), [`docker/api.Dockerfile`](../../../docker/api.Dockerfile) (image), [`src/geolife_api/main.py`](../../../src/geolife_api/main.py) (app FastAPI). Function, alias và API Gateway được tạo bằng Terraform ở stack `infra/app`.
+Trang này theo một request cụ thể từ lúc client gửi tới lúc nhận kết quả, nói rõ mỗi khâu nhận gì, làm gì, trả gì. Code: [`src/geolife_api/lambda_handlers.py`](../../../../src/geolife_api/lambda_handlers.py) (handler), [`docker/api.Dockerfile`](../../../../docker/api.Dockerfile) (image), [`src/geolife_api/app/main.py`](../../../../src/geolife_api/app/main.py) (app FastAPI). Function, alias và API Gateway được tạo bằng Terraform ở stack `infra/app`.
 
 ## 1. Lambda và FastAPI làm hai việc khác nhau
 
@@ -51,7 +51,7 @@ flowchart LR
 | `awslambdaric` | Runtime interface client: vòng lặp trong container hỏi Lambda có event mới không, gọi handler, gửi kết quả về | Thư viện (nhóm `lambda`); `ENTRYPOINT` của image |
 | `handler` | Hàm `geolife_api.lambda_handlers.api(event, context)` | Code của dự án |
 | Mangum | Adapter: event của API Gateway ↔ request / response ASGI | Thư viện (nhóm `lambda`) |
-| FastAPI app | Route, kiểm tham số, `service.predict_user`, định dạng lỗi | Code của dự án (`main.py`, `service.py`) |
+| FastAPI app | Route, kiểm tham số, `service.predict_user`, định dạng lỗi | Code của dự án (`geolife_api/app/main.py`, `service.py`) |
 
 ## 3. Ví dụ: `POST /v1/users/5/predictions?start=2009-01-01T00:00:00Z`
 
@@ -92,7 +92,7 @@ curl -X POST "https://abc123.execute-api.ap-southeast-1.amazonaws.com/v1/users/5
 
 Dịch vụ Lambda giữ event trong lúc:
 
-1. Đổi alias `live` thành một Lambda version (bản chụp bất biến của image + cấu hình, gồm `MODEL_URI` của một registry version). Khi đang chạy canary, alias chia ngẫu nhiên từng lần gọi theo trọng số giữa hai Lambda version: hiện tại 80% vào version 9 (registry v1), 20% vào version 8 (registry v3) ([`deploy_strategies.md`](deploy_strategies.md)). Version được chọn là `ExecutedVersion` trong metric và là số trong tên log stream của environment.
+1. Đổi alias `live` thành một Lambda version (bản chụp bất biến của image + cấu hình, gồm `MODEL_URI` của một registry version). Khi đang chạy canary, alias chia ngẫu nhiên từng lần gọi theo trọng số giữa hai Lambda version: hiện tại 80% vào version 9 (registry v1), 20% vào version 8 (registry v3) ([`deploy_strategies.md`](../release/deploy_strategies.md)). Version được chọn là `ExecutedVersion` trong metric và là số trong tên log stream của environment.
 2. Tìm một execution environment đang rảnh của Lambda version đó.
    - **Có (warm):** dùng luôn, sang bước 4.
    - **Không có (cold start):** tạo environment mới và chạy **pha init** trước:
@@ -113,7 +113,7 @@ ENTRYPOINT: python -m awslambdaric geolife_api.lambda_handlers.api
 
 Pha init chạy **một lần cho mỗi environment**; model ở lại trong RAM cho mọi request sau của environment đó.
 
-Pha init của function on-demand có trần 10 giây, trong khi import và nạp model mất 7–12 giây; hạn 8,5 giây giữ init luôn dưới trần ([`knowledges.md`](knowledges.md) mục 19–20).
+Pha init của function on-demand có trần 10 giây, trong khi import và nạp model mất 7–12 giây; hạn 8,5 giây giữ init luôn dưới trần ([`knowledges.md`](../knowledges.md) mục 19–20).
 
 Nạp model lỗi (vd. không đọc được S3) thì thread nạp lại ngay; request đang chờ lúc lỗi xảy ra nhận `503 model_unavailable`, request sau chờ lần nạp mới.
 
@@ -219,4 +219,4 @@ Function URL gửi event cùng định dạng payload v2 như HTTP API, nên han
 
 ## 6. Test của handler
 
-Handler được kiểm mà không cần AWS: test tạo event giống bước 2 rồi gọi thẳng `handler(event, context)` với nguồn điểm và model giả ([`tests/api/test_lambda_handler.py`](../../../tests/api/test_lambda_handler.py)). Test kiểm mã trả về và body theo contract (health, dự đoán, user không tồn tại, `start` sai định dạng, khoảng thời gian ngược, path lạ) và header `x-cold-start` chỉ có ở response đầu tiên.
+Handler được kiểm mà không cần AWS: test tạo event giống bước 2 rồi gọi thẳng `handler(event, context)` với nguồn điểm và model giả ([`tests/api/test_lambda_handler.py`](../../../../tests/api/test_lambda_handler.py)). Test kiểm mã trả về và body theo contract (health, dự đoán, user không tồn tại, `start` sai định dạng, khoảng thời gian ngược, path lạ) và header `x-cold-start` chỉ có ở response đầu tiên.

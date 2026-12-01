@@ -16,7 +16,7 @@ Ba user đại diện, chọn theo số điểm:
 
 Đo ngày 2026-11-25, function `geolife-api` (arm64) sau HTTP API, `stay_point` v1 (registry v1). Image `dce878c4e1e7`, có log thời gian của từng phần trong pha init (`importS`, `downloadS`, `loadS`, `warmUpS`, `initS`).
 
-[`measure_aws/measure_lambda_latency.py`](../../../measure_aws/measure_lambda_latency.py) gửi 6 request đồng thời (user 83) ngay sau khi alias `live` chuyển sang một Lambda version mới, nên cả 6 request rơi vào environment mới; sau đó đọc log của function trong khoảng thời gian đó.
+[`measure_aws/measure_lambda_latency.py`](../../../../measure_aws/measure_lambda_latency.py) gửi 6 request đồng thời (user 83) ngay sau khi alias `live` chuyển sang một Lambda version mới, nên cả 6 request rơi vào environment mới; sau đó đọc log của function trong khoảng thời gian đó.
 
 ```bash
 uv run python measure_aws/measure_lambda_latency.py --url $(make -s aws-url)

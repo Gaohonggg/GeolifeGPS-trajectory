@@ -12,8 +12,8 @@ Contract của API là [`openapi.yaml`](openapi.yaml) (OpenAPI 3.1). Trang này 
 
 | Cơ chế | Ở đâu | Bảo đảm gì |
 | --- | --- | --- |
-| App phục vụ đúng file contract ở `/openapi.json` và Swagger UI `/docs`, thay cho schema FastAPI tự sinh | [`main.py`](../src/geolife_api/main.py) (`create_app`) | Tài liệu người dùng thấy là contract, không phải bản suy ra từ code |
-| Response model của FastAPI (`schemas.py`) viết theo schema của contract | [`schemas.py`](../src/geolife_api/schemas.py) | Response sai kiểu bị chặn ở server |
+| App phục vụ đúng file contract ở `/openapi.json` và Swagger UI `/docs`, thay cho schema FastAPI tự sinh | [`main.py`](../src/geolife_api/app/main.py) (`create_app`) | Tài liệu người dùng thấy là contract, không phải bản suy ra từ code |
+| Response model của FastAPI (`schemas.py`) viết theo schema của contract | [`schemas.py`](../src/geolife_api/app/schemas.py) | Response sai kiểu bị chặn ở server |
 | Schemathesis sinh request từ contract (cả hợp lệ lẫn không hợp lệ), gọi API đang chạy, kiểm mọi response khớp schema và mã trạng thái đã khai báo | [`tests/integration/test_live_api.py`](../tests/integration/test_live_api.py) | Code và contract không lệch nhau ở những trường hợp không ai viết test tay |
 
 ## 2. Hai loại version
@@ -52,7 +52,7 @@ Mọi lỗi có cùng một dạng, kể cả lỗi kiểm tham số của frame
 | `500` | `internal_error` | Lỗi không lường trước; chi tiết chỉ ghi vào log server | Báo lỗi |
 | `503` | `model_unavailable`, `data_unavailable` | Model chưa nạp xong; không đọc được nguồn dữ liệu | Thử lại sau |
 
-Lỗi kiểm tham số của FastAPI mặc định là `422` với định dạng riêng; [`errors.py`](../src/geolife_api/errors.py) đổi thành `400 invalid_request` theo dạng chung. Exception không bắt trả `500` với message cố định, không lộ stack trace.
+Lỗi kiểm tham số của FastAPI mặc định là `422` với định dạng riêng; [`errors.py`](../src/geolife_api/app/errors.py) đổi thành `400 invalid_request` theo dạng chung. Exception không bắt trả `500` với message cố định, không lộ stack trace.
 
 ## 5. Không đủ dữ liệu không phải lỗi
 

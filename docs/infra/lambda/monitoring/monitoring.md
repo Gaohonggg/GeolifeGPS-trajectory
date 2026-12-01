@@ -1,6 +1,6 @@
 # Monitoring: log dự đoán, metric, dashboard, alarm
 
-Trang này mô tả cách API được theo dõi trên AWS: mỗi dự đoán ghi gì, metric nào có sẵn và metric nào do app phát, dashboard đọc gì, alarm nào gửi email và vì sao chọn ngưỡng đó. Số đo lấy trên stack `app` đang chạy bằng notebook [`measure_aws/monitoring.ipynb`](../../../measure_aws/monitoring.ipynb); bảng và hình dưới đây lấy từ notebook đó.
+Trang này mô tả cách API được theo dõi trên AWS: mỗi dự đoán ghi gì, metric nào có sẵn và metric nào do app phát, dashboard đọc gì, alarm nào gửi email và vì sao chọn ngưỡng đó. Số đo lấy trên stack `app` đang chạy bằng notebook [`measure_aws/monitoring.ipynb`](../../../../measure_aws/monitoring.ipynb); bảng và hình dưới đây lấy từ notebook đó.
 
 ## 1. Nguồn dữ liệu
 
@@ -15,7 +15,7 @@ Bốn tín hiệu cần theo dõi ở một API là latency (bao lâu), traffic 
 
 ## 2. Dòng log dự đoán
 
-Mỗi lần dự đoán thành công, ở endpoint sync cũng như ở worker, ghi đúng một dòng log JSON `event = "prediction"` ([`src/geolife_api/monitoring.py`](../../../src/geolife_api/monitoring.py)). Request lỗi (4xx, 503) không có dòng này; lỗi của chúng nằm trong metric của API Gateway và Lambda.
+Mỗi lần dự đoán thành công, ở endpoint sync cũng như ở worker, ghi đúng một dòng log JSON `event = "prediction"` ([`src/geolife_api/monitoring/prediction_log.py`](../../../../src/geolife_api/monitoring/prediction_log.py)). Request lỗi (4xx, 503) không có dòng này; lỗi của chúng nằm trong metric của API Gateway và Lambda.
 
 | Nhóm trường | Trường | Dùng cho |
 | --- | --- | --- |
@@ -31,7 +31,7 @@ Tóm tắt input không phụ thuộc model, để hai model version so được
 | `inputNDays` | Số ngày local khác nhau có điểm |
 | `inputMedianDtS` | Trung vị khoảng thời gian giữa hai điểm liên tiếp (giây) |
 | `inputNightFrac` | Tỉ lệ điểm có giờ local trong [22h, 6h); khung cố định, không theo khung đêm của từng model |
-| `inputRogKm` | Bán kính hồi chuyển quanh trung vị toạ độ (km), cùng định nghĩa ở [`eda_findings.md`](../../eda_findings.md) mục 9 |
+| `inputRogKm` | Bán kính hồi chuyển quanh trung vị toạ độ (km), cùng định nghĩa ở [`eda_findings.md`](../../../eda_findings.md) mục 9 |
 
 **Metric từ cùng dòng log.** Dòng log có thêm khối `_aws` theo Embedded Metric Format (EMF): khối này khai báo namespace, dimension và tên các trường là metric. CloudWatch đọc khối đó khi nhận log và tạo metric, nên app không gọi `PutMetricData` và không cần thêm thư viện. Function đặt định dạng log JSON; formatter JSON của runtime đưa các trường `extra` của `logging` lên cấp ngoài cùng của dòng log, nên một lời gọi `log.info(..., extra=...)` là đủ cho một document EMF.
 
@@ -92,7 +92,7 @@ Ví dụ một dòng (rút gọn, user 83, registry v1):
 
 ## 3. Dashboard `geolife`
 
-Bốn hàng, theo bốn tín hiệu ở mục 1 và phần riêng của model ([`observability.tf`](../../../infra/app/observability.tf)). Metric của app dùng `SEARCH` theo dimension, nên model version mới (canary) tự hiện mà không sửa dashboard.
+Bốn hàng, theo bốn tín hiệu ở mục 1 và phần riêng của model ([`observability.tf`](../../../../infra/app/observability.tf)). Metric của app dùng `SEARCH` theo dimension, nên model version mới (canary) tự hiện mà không sửa dashboard.
 
 | Hàng | Widget |
 | --- | --- |
@@ -105,17 +105,17 @@ Bốn hàng, theo bốn tín hiệu ở mục 1 và phần riêng của model ([
 
 ### M3. Dashboard khi có tải
 
-**Xét:** bơm tải bằng Locust ([`measure_aws/locustfile.py`](../../../measure_aws/locustfile.py)): sync nhóm nhẹ 5 user đồng thời 2 phút (21:50–21:52), sync nhóm nặng 5 user 2 phút (21:52–21:54), job nhóm nặng 3 user 2 phút (21:54–21:56). Canary 20% sang registry v3. Kết quả: 2 068 + 349 request sync, 155 job, tất cả thành công. Các hình vẽ bằng `GetMetricWidgetImage`, cùng nguồn với dashboard.
+**Xét:** bơm tải bằng Locust ([`measure_aws/locustfile.py`](../../../../measure_aws/locustfile.py)): sync nhóm nhẹ 5 user đồng thời 2 phút (21:50–21:52), sync nhóm nặng 5 user 2 phút (21:52–21:54), job nhóm nặng 3 user 2 phút (21:54–21:56). Canary 20% sang registry v3. Kết quả: 2 068 + 349 request sync, 155 job, tất cả thành công. Các hình vẽ bằng `GetMetricWidgetImage`, cùng nguồn với dashboard.
 
-![Request và mã lỗi](images/monitoring_traffic.png)
+![Request và mã lỗi](../images/monitoring_traffic.png)
 
-![Latency của HTTP API](images/monitoring_latency.png)
+![Latency của HTTP API](../images/monitoring_latency.png)
 
-![Thời gian dự đoán theo model version](images/monitoring_request_ms.png)
+![Thời gian dự đoán theo model version](../images/monitoring_request_ms.png)
 
-![Concurrency, throttle, hàng đợi job](images/monitoring_saturation.png)
+![Concurrency, throttle, hàng đợi job](../images/monitoring_saturation.png)
 
-![Tỉ lệ abstain theo model version](images/monitoring_model_output.png)
+![Tỉ lệ abstain theo model version](../images/monitoring_model_output.png)
 
 **Output cho thấy:**
 
@@ -135,7 +135,7 @@ Bốn hàng, theo bốn tín hiệu ở mục 1 và phần riêng của model ([
 | Nặng (19 user) | 388 nghìn – 2,16 triệu | 36–222 ms | 3,1–9,5% |
 | User 153 | 2,16 triệu | 222 ms | 6,0% (trên 3,7 s) |
 
-![SummaryMs so với RequestMs](images/monitoring_summary_ms.png)
+![SummaryMs so với RequestMs](../images/monitoring_summary_ms.png)
 
 **Output cho thấy:** `SummaryMs` tăng tuyến tính theo số điểm và luôn dưới 10% thời gian request.
 
@@ -147,12 +147,12 @@ Mọi alarm gửi email qua SNS `geolife-alerts` khi chuyển sang ALARM và khi
 
 | Alarm | Điều kiện | Vì sao ngưỡng này | Khi nhận email |
 | --- | --- | --- | --- |
-| `geolife-api-latency-p95` | p95 `Latency` của HTTP API > 10 000 ms ở 3 trong 5 phút | p95 khi ấm khoảng 2 giây; user nặng nhất chạy 4–7 giây ([`sizing.md`](sizing.md) L2; M1); timeout của API Gateway 30 giây | Xem `RequestMs` theo model version trên dashboard: một version chậm (canary) thì giảm `canary_weight`; cả hai chậm thì xem concurrency và cold start |
+| `geolife-api-latency-p95` | p95 `Latency` của HTTP API > 10 000 ms ở 3 trong 5 phút | p95 khi ấm khoảng 2 giây; user nặng nhất chạy 4–7 giây ([`sizing.md`](../serving/sizing.md) L2; M1); timeout của API Gateway 30 giây | Xem `RequestMs` theo model version trên dashboard: một version chậm (canary) thì giảm `canary_weight`; cả hai chậm thì xem concurrency và cold start |
 | `geolife-api-5xx-rate` | `100 × 5xx / Count` > 1% ở 2 trong 3 phút; chỉ tính phút có từ 5 request | 5xx không thuộc contract khi mọi thứ bình thường; 5 request tránh để 1 lỗi trên 2 request thành 50% | Xem log lỗi của function; nếu cùng lúc với throttle thì là hết concurrency |
 | `geolife-{api,worker}-throttles` | `Throttles` > 0 trong 1 phút | Throttle nghĩa là request bị từ chối mà không chạy code | Đã `aws-pause`? Nếu không: tải vượt reserved concurrency (30) |
 | `geolife-{api,worker}-errors` | `Errors` > 0 trong 1 phút | Lỗi function là exception không bắt, timeout, hết RAM; lỗi theo contract không tính | Xem dòng `platform.report` và stack trace trong log group |
 | `geolife-jobs-oldest-age` | Message cũ nhất trong hàng đợi > 600 giây, 2 phút liền | Worker chạy tối đa 10 job cùng lúc; job nặng nhất chạy dưới 10 giây | Worker đang tắt (`aws-pause`) hoặc job dồn quá sức `worker_max_concurrency` |
-| `geolife-jobs-dlq` | DLQ có message | Message vào DLQ là job đã hết 3 lần thử | Đọc message và log của job đó ([`async_jobs.md`](async_jobs.md)) |
+| `geolife-jobs-dlq` | DLQ có message | Message vào DLQ là job đã hết 3 lần thử | Đọc message và log của job đó ([`async_jobs.md`](../async/async_jobs.md)) |
 
 `make aws-alarms` liệt kê trạng thái các alarm.
 
@@ -186,7 +186,7 @@ Mọi alarm gửi email qua SNS `geolife-alerts` khi chuyển sang ALARM và khi
 - **Metric của app chỉ có khi có dự đoán thành công.** Request lỗi không ghi dòng `prediction`; lỗi của chúng đọc từ metric của API Gateway và Lambda.
 - **EMF đi qua CloudWatch Logs:** metric xuất hiện sau 10–15 giây (M2). Alarm cần phản ứng nhanh hơn thì phải dùng metric có sẵn của dịch vụ.
 - **Latency p95 tính trên mọi request**, gồm cả request lỗi nhanh và cold start. Với tải thấp, vài request chậm của user lớn đủ đẩy p95; ngưỡng 10 giây để chừa chỗ cho trường hợp đó.
-- **Email là kênh duy nhất**, không có on-call hay tự động khắc phục; rollback canary vẫn làm tay ([`deploy_strategies.md`](deploy_strategies.md)).
+- **Email là kênh duy nhất**, không có on-call hay tự động khắc phục; rollback canary vẫn làm tay ([`deploy_strategies.md`](../release/deploy_strategies.md)).
 - **Alarm không biết model đúng hay sai:** chúng báo hệ thống chậm, lỗi, hết sức chứa; không báo khi phân bố input / output đổi.
 
 ## 6. Chi phí

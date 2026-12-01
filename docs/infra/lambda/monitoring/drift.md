@@ -1,6 +1,6 @@
 # Drift: baseline, PSI, alarm
 
-Trang này mô tả cách API phát hiện khi traffic không còn giống lúc model được kiểm: so gì, so bằng cách nào, khi nào báo, và vì sao các con số được chọn như vậy. Số đo lấy trên stack `app` đang chạy bằng notebook [`measure_aws/drift.ipynb`](../../../measure_aws/drift.ipynb); bảng và hình dưới đây lấy từ notebook đó. Dòng log dự đoán mà job drift đọc được mô tả ở [`monitoring.md`](monitoring.md) mục 2.
+Trang này mô tả cách API phát hiện khi traffic không còn giống lúc model được kiểm: so gì, so bằng cách nào, khi nào báo, và vì sao các con số được chọn như vậy. Số đo lấy trên stack `app` đang chạy bằng notebook [`measure_aws/drift.ipynb`](../../../../measure_aws/drift.ipynb); bảng và hình dưới đây lấy từ notebook đó. Dòng log dự đoán mà job drift đọc được mô tả ở [`monitoring.md`](monitoring.md) mục 2.
 
 ## 1. Drift là gì, đo được gì
 
@@ -46,7 +46,7 @@ Bin theo phân vị để mỗi bin của baseline chứa khoảng 10% dự đo�
 
 Baseline của registry version n là biên bin và số dự đoán mỗi bin của từng trường, lấy từ dòng log dự đoán của chính version n trong một khoảng tham chiếu. Mỗi version một baseline vì output phụ thuộc model: cùng một input, `stay_point` và `dbscan` abstain với tỉ lệ khác nhau.
 
-- Nằm ở `s3://<bucket>/monitoring/baseline/model_v=<n>/baseline.json`, ghi một lần như bản phát hành model ([`../../../src/geolife_api/drift.py`](../../../src/geolife_api/drift.py)).
+- Nằm ở `s3://<bucket>/monitoring/baseline/model_v=<n>/baseline.json`, ghi một lần như bản phát hành model ([`../../../src/geolife_api/monitoring/drift.py`](../../../../src/geolife_api/monitoring/drift.py)).
 - Dựng bằng `make aws-drift-baseline V=<n> START=... END=...` từ log của khoảng [START, END). Khoảng tham chiếu là traffic được coi là bình thường của version đó.
 - Version mới có baseline trước khi nhận traffic: gửi request thẳng vào Lambda version chứa nó (như D2), không phải chờ canary.
 
@@ -78,7 +78,7 @@ flowchart LR
   metric --> alarm["alarm geolife-drift-psi<br/>> 0,2"] --> sns["SNS → email"]
 ```
 
-Mỗi lần chạy, function `geolife-drift` (cùng image với API, handler `geolife_api.drift.handler`, 512 MB):
+Mỗi lần chạy, function `geolife-drift` (cùng image với API, handler `geolife_api.monitoring.drift.handler`, 512 MB):
 
 1. Đọc dòng log dự đoán của api và worker trong [now − 6 phút, now − 1 phút). Lùi 1 phút vì dòng log tới CloudWatch Logs sau 10–15 giây ([`monitoring.md`](monitoring.md) M2).
 2. Gom theo `ModelVersion`; version chưa có baseline thì ghi `no_baseline`.
@@ -108,14 +108,14 @@ GeoLife dừng ở 2012, không có traffic mới để chờ drift xảy ra. Th
 
 **Mỗi pha bắt đầu sạch:** trước khi gửi, notebook chờ tới khi cửa sổ của job không còn dự đoán nào và alarm ở OK.
 
-**Kịch bản** ([`src/geolife_api/drift_scenarios.py`](../../../src/geolife_api/drift_scenarios.py)). Mỗi user u có thêm hai bản biến đổi trong bản dữ liệu điểm `v_2`; mọi file của `v_1` giữ nguyên từng byte:
+**Kịch bản** ([`src/geolife_ops/drift_scenarios.py`](../../../../src/geolife_ops/drift_scenarios.py)). Mỗi user u có thêm hai bản biến đổi trong bản dữ liệu điểm `v_2`; mọi file của `v_1` giữ nguyên từng byte:
 
 | Kịch bản | user_id | Biến đổi | Mô phỏng | Dự kiến lệch |
 | --- | --- | --- | --- | --- |
 | `sensor` | 10000 + u | Giữ ngẫu nhiên 50% số điểm; nhiễu Gaussian σ = 50 m trên mỗi trục toạ độ | Thiết bị ghi thưa hơn (tiết kiệm pin), GPS nhiễu hơn | Input: số điểm, khoảng lấy mẫu |
 | `shift` | 20000 + u | Dời mọi điểm 12 giờ | Cùng nơi chốn, lịch sinh hoạt đảo ngày ↔ đêm | Tỉ lệ điểm ban đêm và output (home theo giờ đêm, office theo giờ hành chính) |
 
-Nhiễu 50 m lớn hơn mức dao động khi đứng yên mà EDA thấy ở phần lớn điểm (vài chục mét, [`eda_findings.md`](../../eda_findings.md) mục 14), nên đây là GPS kém đi rõ rệt chứ không phải mức nhiễu sẵn có.
+Nhiễu 50 m lớn hơn mức dao động khi đứng yên mà EDA thấy ở phần lớn điểm (vài chục mét, [`eda_findings.md`](../../../eda_findings.md) mục 14), nên đây là GPS kém đi rõ rệt chứ không phải mức nhiễu sẵn có.
 
 `make aws-export-drift-points` dựng và upload `data/serving/v_2/`; stack `app` đặt `data_version = 2`.
 
@@ -226,9 +226,9 @@ Các lần chạy theo lịch đọc trọn pha cho `DriftPSI` 0,021–0,034; ha
 
 ### D6. Phân bố theo bin và PSI theo thời gian
 
-![Tỉ lệ dự đoán v1 theo bin của baseline](images/drift_bins.png)
+![Tỉ lệ dự đoán v1 theo bin của baseline](../images/drift_bins.png)
 
-![DriftPSI theo model version trong D4, D5](images/drift_psi.png)
+![DriftPSI theo model version trong D4, D5](../images/drift_psi.png)
 
 - B3 bám sát baseline ở mọi trường; B4 dồn khoảng lấy mẫu sang bin cao (bin 1 gần như rỗng) và số điểm sang bin thấp; B5 dồn tỉ lệ điểm đêm ra hai đầu (bin 1 từ 30% còn 10%, bin 8 từ 10% lên 35%).
 - Tỉ lệ abstain office gần như không đổi qua cả ba pha.

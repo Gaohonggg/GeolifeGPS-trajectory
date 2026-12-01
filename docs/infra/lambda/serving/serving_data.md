@@ -2,7 +2,7 @@
 
 API chạy model trên điểm GPS của một user, nên mỗi request cần đọc nhanh điểm của đúng user đó, có thể lọc theo khoảng thời gian. Trang này mô tả bố cục dữ liệu trên S3, cách dựng và upload, cách API đọc, và số đo dùng để chọn bố cục. Chạy API ở local với dữ liệu này: README, mục "API ở local".
 
-Code: [`src/geolife_api/export_points.py`](../../../src/geolife_api/export_points.py) dựng và upload, [`src/geolife_api/points.py`](../../../src/geolife_api/points.py) đọc (`S3PointStore`).
+Code: [`src/geolife_ops/export_points.py`](../../../../src/geolife_ops/export_points.py) dựng và upload, [`src/geolife_api/app/points.py`](../../../../src/geolife_api/app/points.py) đọc (`S3PointStore`).
 
 ## 1. API cần gì
 
@@ -27,7 +27,7 @@ Nguồn là `data/preprocess/v_1/points.parquet`: 24 091 430 điểm của 182 u
 
 ## 3. Bố cục
 
-Cùng một bố cục ở thư mục local và trên S3. `v_1` dựng từ preprocess `v_1`. `v_2`, bản stack `app` đang đọc, gồm mọi file của `v_1` (giữ nguyên từng byte) và hai bản biến đổi của mỗi user để thử phát hiện drift (user_id 10000 + u, 20000 + u; [`src/geolife_api/drift_scenarios.py`](../../../src/geolife_api/drift_scenarios.py)).
+Cùng một bố cục ở thư mục local và trên S3. `v_1` dựng từ preprocess `v_1`. `v_2`, bản stack `app` đang đọc, gồm mọi file của `v_1` (giữ nguyên từng byte) và hai bản biến đổi của mỗi user để thử phát hiện drift (user_id 10000 + u, 20000 + u; [`src/geolife_ops/drift_scenarios.py`](../../../../src/geolife_ops/drift_scenarios.py)).
 
 ```
 s3://geolife-<account_id>-artifacts/data/serving/v_1/      (local: data/serving/v_1/)
@@ -97,8 +97,8 @@ sequenceDiagram
   Note over API: lọc từng dòng theo [start, end)
 ```
 
-- **Đọc theo `Range`.** `S3ObjectFile` là file object có `seek`, mỗi lần pyarrow đọc là một GET có `Range`; `pre_buffer=True` gộp các column chunk liền nhau, nên mỗi request tốn 2–3 GET. Đọc bằng boto3 thay cho `pyarrow.fs.S3FileSystem` vì lý do credential ([`knowledges.md`](knowledges.md) mục 2).
-- **Phụ thuộc.** `geolife_api.points` không import `geolife`: image của API chỉ chứa `geolife_api`. Bố cục (`MANIFEST`, `user_file`) định nghĩa ở đây, `export_points` dùng lại.
+- **Đọc theo `Range`.** `S3ObjectFile` là file object có `seek`, mỗi lần pyarrow đọc là một GET có `Range`; `pre_buffer=True` gộp các column chunk liền nhau, nên mỗi request tốn 2–3 GET. Đọc bằng boto3 thay cho `pyarrow.fs.S3FileSystem` vì lý do credential ([`knowledges.md`](../knowledges.md) mục 2).
+- **Phụ thuộc.** `geolife_api.app.points` không import `geolife`: image của API chỉ chứa `geolife_api`. Bố cục (`MANIFEST`, `user_file`) định nghĩa ở đây, `geolife_ops.export_points` dùng lại.
 
 **Lỗi và mã trả về:**
 
@@ -109,7 +109,7 @@ sequenceDiagram
 | S3 trả lỗi khác 404 (thiếu quyền, `403`), mất kết nối, file hỏng | `DataUnavailable` | `503 data_unavailable` |
 | `GET /v1/health` | `ping`: đọc và parse được `manifest.json` | `data_available` |
 
-Phân biệt được `404` với `503` cần `s3:ListBucket` trên prefix `data/serving/` ([`knowledges.md`](knowledges.md) mục 3).
+Phân biệt được `404` với `503` cần `s3:ListBucket` trên prefix `data/serving/` ([`knowledges.md`](../knowledges.md) mục 3).
 
 ## 6. Số đo
 

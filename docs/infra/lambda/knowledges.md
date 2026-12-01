@@ -1,6 +1,6 @@
 # Kiến thức nền: parquet trên S3, Lambda, HTTP API, canary, cold start
 
-Tài liệu ghi lại các concept đứng sau API trên AWS Lambda. Mỗi mục theo thứ tự: **là gì → vì sao cần → ví dụ → dự án dùng thế nào**. Kiến trúc tổng thể ở [overview.md](overview.md); đường đi của một request ở [request_flow.md](request_flow.md); số đo ở [sizing.md](sizing.md); Terraform state và IAM nói chung ở [../fargate/knowledges.md](../fargate/knowledges.md).
+Tài liệu ghi lại các concept đứng sau API trên AWS Lambda. Mỗi mục theo thứ tự: **là gì → vì sao cần → ví dụ → dự án dùng thế nào**. Kiến trúc tổng thể ở [overview.md](overview.md); đường đi của một request ở [request_flow.md](serving/request_flow.md); số đo ở [sizing.md](serving/sizing.md); Terraform state và IAM nói chung ở [../fargate/knowledges.md](../fargate/knowledges.md).
 
 | Phần | Mục | Chủ đề |
 | --- | --- | --- |
@@ -14,11 +14,11 @@ Các chủ đề còn lại nằm cùng trang với phần hiện thực của c
 
 | Chủ đề | Trang |
 | --- | --- |
-| Blue-green, canary, shadow: khác nhau thế nào, rủi ro, chi phí | [`deploy_strategies.md`](deploy_strategies.md) mục 1 |
-| Hàng đợi, visibility timeout, at-least-once, DLQ | [`../fargate/knowledges.md`](../fargate/knowledges.md) mục 4; [`async_jobs.md`](async_jobs.md) |
-| p50 / p95 / p99, throughput, closed-loop và open-loop; dùng sync hay async khi nào | [`sync_vs_async.md`](sync_vs_async.md) mục 1, 6 |
-| Bốn tín hiệu cần theo dõi, Embedded Metric Format, đặt alarm | [`monitoring.md`](monitoring.md) mục 1, 2, 4 |
-| Data drift, concept drift, PSI, số mẫu tối thiểu, mô phỏng drift trên dữ liệu tĩnh | [`drift.md`](drift.md) mục 1, 4, 6 |
+| Blue-green, canary, shadow: khác nhau thế nào, rủi ro, chi phí | [`deploy_strategies.md`](release/deploy_strategies.md) mục 1 |
+| Hàng đợi, visibility timeout, at-least-once, DLQ | [`../fargate/knowledges.md`](../fargate/knowledges.md) mục 4; [`async_jobs.md`](async/async_jobs.md) |
+| p50 / p95 / p99, throughput, closed-loop và open-loop; dùng sync hay async khi nào | [`sync_vs_async.md`](async/sync_vs_async.md) mục 1, 6 |
+| Bốn tín hiệu cần theo dõi, Embedded Metric Format, đặt alarm | [`monitoring.md`](monitoring/monitoring.md) mục 1, 2, 4 |
+| Data drift, concept drift, PSI, số mẫu tối thiểu, mô phỏng drift trên dữ liệu tĩnh | [`drift.md`](monitoring/drift.md) mục 1, 4, 6 |
 
 ## Bản đồ liên hệ
 
@@ -91,11 +91,11 @@ footer: schema; với từng row group: vị trí byte, min / max ts_utc, …
 
 **Vì sao cần.** Điểm của user đã sort theo `ts_utc`, nên mỗi row group phủ một khoảng thời gian liền nhau. Request có `start` / `end` chỉ cần các row group có `[min, max]` của `ts_utc` giao với `[start, end)`.
 
-**Ví dụ.** User 153 có 17 row group. Request 1 tháng chỉ chạm 1 row group: tải 3,5 MB thay vì 61 MB ([serving_data.md](serving_data.md) D2).
+**Ví dụ.** User 153 có 17 row group. Request 1 tháng chỉ chạm 1 row group: tải 3,5 MB thay vì 61 MB ([serving_data.md](serving/serving_data.md) D2).
 
-**Kích thước row group là một đánh đổi.** Row group lớn nén tốt hơn nhưng đơn vị đọc nhỏ nhất lớn hơn; row group nhỏ lọc mịn hơn nhưng footer dài hơn. Lựa chọn của dự án (131 072 dòng) ở [serving_data.md](serving_data.md) mục 2.
+**Kích thước row group là một đánh đổi.** Row group lớn nén tốt hơn nhưng đơn vị đọc nhỏ nhất lớn hơn; row group nhỏ lọc mịn hơn nhưng footer dài hơn. Lựa chọn của dự án (131 072 dòng) ở [serving_data.md](serving/serving_data.md) mục 2.
 
-**Dự án dùng thế nào.** `row_groups_in_range` trong [`src/geolife_api/points.py`](../../../src/geolife_api/points.py) đọc thống kê `ts_utc` trong footer và chọn row group; `read_row_groups` chỉ đọc các row group đó, rồi lọc từng dòng theo `[start, end)`.
+**Dự án dùng thế nào.** `row_groups_in_range` trong [`src/geolife_api/app/points.py`](../../../src/geolife_api/app/points.py) đọc thống kê `ts_utc` trong footer và chọn row group; `read_row_groups` chỉ đọc các row group đó, rồi lọc từng dòng theo `[start, end)`.
 
 ## 2. Đọc parquet trên S3 theo `Range`
 
@@ -141,7 +141,7 @@ Một environment xử lý **đúng một request tại một thời điểm**. 
 - Code ở cấp module (nạp model, tạo boto3 client) chạy một lần ở pha init rồi được dùng lại cho mọi request sau của environment đó; code trong handler chạy mỗi request.
 - Việc chạy nền sau khi trả response (thread, `asyncio.create_task`) bị freeze cùng process; nó chỉ chạy tiếp khi có request kế tiếp. Không dựa vào nó để ghi log hay gửi dữ liệu "sau".
 - Lambda có thể dựng environment trước khi có request (*proactive initialization*), nên trong log có những pha init không đi kèm request nào.
-- RAM của environment chỉ chứa một request tại một thời điểm, nên RAM của function chỉ cần đủ cho request lớn nhất ([sizing.md](sizing.md)).
+- RAM của environment chỉ chứa một request tại một thời điểm, nên RAM của function chỉ cần đủ cho request lớn nhất ([sizing.md](serving/sizing.md)).
 
 **Ví dụ.** Log của một environment mới (định dạng log JSON, rút gọn; số minh hoạ):
 
@@ -173,7 +173,7 @@ Function URL dùng cùng định dạng v2, nên cùng handler phục vụ đư�
 
 **Vì sao cần.** Adapter (Mangum) phải đọc đúng định dạng để dựng lại request; test ở local phải tạo event đúng như API Gateway gửi thì mới có giá trị.
 
-**Ví dụ.** `POST /v1/users/5/predictions?start=2009-01-01T00:00:00Z` thành event: `"rawPath": "/v1/users/5/predictions"`, `"rawQueryString": "start=2009-01-01T00:00:00Z"`, `"requestContext": {"http": {"method": "POST", …}, "stage": "$default"}`. Event đầy đủ ở [request_flow.md](request_flow.md), bước 2.
+**Ví dụ.** `POST /v1/users/5/predictions?start=2009-01-01T00:00:00Z` thành event: `"rawPath": "/v1/users/5/predictions"`, `"rawQueryString": "start=2009-01-01T00:00:00Z"`, `"requestContext": {"http": {"method": "POST", …}, "stage": "$default"}`. Event đầy đủ ở [request_flow.md](serving/request_flow.md), bước 2.
 
 **Dự án dùng thế nào.** Integration của HTTP API đặt `payload_format_version = "2.0"`. `tests/api/test_lambda_handler.py` dựng event v2 (`http_api_event`) và gọi thẳng handler, kiểm mã trả về và body theo contract.
 
@@ -244,9 +244,9 @@ Mỗi version có các environment của riêng nó. Alias chuyển sang version
 - Gọi thẳng `$LATEST` thì mỗi lần `terraform apply` đổi cấu hình là traffic thật đổi theo ngay, không có bước kiểm và không quay lại được.
 - Với version + alias: deploy là tạo version mới; đưa vào traffic là đổi alias; rollback là trỏ alias về version cũ đã có sẵn, không build hay apply lại image.
 
-**`publish = true` trong Terraform.** Mỗi lần code hoặc cấu hình của `$LATEST` đổi, provider gọi `PublishVersion` và `aws_lambda_function.api.version` trả về số version mới. Không đổi gì thì không có version mới. Lambda không tìm version cũ trùng cấu hình: trở lại một cấu hình cũ vẫn tạo version mới (version 5 ở [deployment.md](deployment.md) mục 2).
+**`publish = true` trong Terraform.** Mỗi lần code hoặc cấu hình của `$LATEST` đổi, provider gọi `PublishVersion` và `aws_lambda_function.api.version` trả về số version mới. Không đổi gì thì không có version mới. Lambda không tìm version cũ trùng cấu hình: trở lại một cấu hình cũ vẫn tạo version mới (version 5 ở [deployment.md](release/deployment.md) mục 2).
 
-**Dự án dùng thế nào.** `make aws-promote` chọn version cho alias `live` và `challenger`, dùng lại version cũ khi trùng cấu hình ([deployment.md](deployment.md) mục 3).
+**Dự án dùng thế nào.** `make aws-promote` chọn version cho alias `live` và `challenger`, dùng lại version cũ khi trùng cấu hình ([deployment.md](release/deployment.md) mục 3).
 
 ## 9. Hai loại quyền: execution role và resource-based policy
 
@@ -378,9 +378,9 @@ aws cloudwatch get-metric-statistics --namespace AWS/Lambda --metric-name Invoca
 
 `aws cloudwatch get-metric-widget-image` vẽ cùng metric thành PNG mà không cần mở console.
 
-**Giới hạn.** `Errors` chỉ đếm lỗi của function (exception không bắt, timeout, hết RAM). Response `500` do FastAPI trả có định dạng là một lần gọi thành công với Lambda, nên không nằm trong `Errors`; muốn đếm `5xx` theo version phải ghép response với log (mục 13, [deploy_strategies.md](deploy_strategies.md) mục 6).
+**Giới hạn.** `Errors` chỉ đếm lỗi của function (exception không bắt, timeout, hết RAM). Response `500` do FastAPI trả có định dạng là một lần gọi thành công với Lambda, nên không nằm trong `Errors`; muốn đếm `5xx` theo version phải ghép response với log (mục 13, [deploy_strategies.md](release/deploy_strategies.md) mục 6).
 
-**Dự án dùng thế nào.** Ảnh metric của lần canary v1 → v3 ở [deploy_strategies.md](deploy_strategies.md) mục 7.
+**Dự án dùng thế nào.** Ảnh metric của lần canary v1 → v3 ở [deploy_strategies.md](release/deploy_strategies.md) mục 7.
 
 ## 16. Function URL, `AWS_IAM` và SigV4
 
@@ -409,7 +409,7 @@ Gọi không ký thì nhận `403`.
 
 ## 17. So latency giữa hai version phải tách cold start
 
-**Là gì.** Mỗi version có environment riêng; mỗi environment mới mất 9–13 giây cho request đầu ([sizing.md](sizing.md) L3), trong khi request khi ấm của user trung vị mất khoảng 0,4 giây.
+**Là gì.** Mỗi version có environment riêng; mỗi environment mới mất 9–13 giây cho request đầu ([sizing.md](serving/sizing.md) L3), trong khi request khi ấm của user trung vị mất khoảng 0,4 giây.
 
 **Vì sao cần.** Version mới nhận ít traffic hơn (20%), nên tỉ lệ request có cold start của nó cao hơn version cũ. Ví dụ 100 request tuần tự: version cũ có 1 cold start trên 80 request, version mới có 1 trên 20. Một request 10 giây trong 20 request đủ đẩy p95 của version mới lên gần 10 giây; so p95 gộp thì version mới luôn thua, dù khi ấm hai version ngang nhau.
 
@@ -423,7 +423,7 @@ Gọi không ký thì nhận `403`.
 
 **Là gì.** Cold start là thời gian request phải chờ một environment mới chạy xong pha init. Nó xảy ra ở request đầu tiên sau khi alias chuyển sang version mới, khi số request đồng thời tăng vượt số environment đang có, hoặc sau một thời gian không có request.
 
-**Số đo trên Lambda** (1 769–3 008 MB, [sizing.md](sizing.md) L1):
+**Số đo trên Lambda** (1 769–3 008 MB, [sizing.md](serving/sizing.md) L1):
 
 | Phần | Thời gian | Thuộc về |
 | --- | --- | --- |
@@ -453,7 +453,7 @@ Image vừa push lần đầu: [init 10 s → bị dừng][init lại > 29 s →
 
 Lần init lại nhanh hơn lần đầu (6–7 giây) vì file của image đã được đọc và cache một lần.
 
-**Ví dụ.** Ở 2 048 MB, cùng một cấu hình, một lần đo có 3 trên 6 environment quá trần, lần sau 0 trên 6 ([sizing.md](sizing.md) L1): init dao động sát trần nên không mức RAM nào tránh chắc chắn được.
+**Ví dụ.** Ở 2 048 MB, cùng một cấu hình, một lần đo có 3 trên 6 environment quá trần, lần sau 0 trên 6 ([sizing.md](serving/sizing.md) L1): init dao động sát trần nên không mức RAM nào tránh chắc chắn được.
 
 ## 20. Init có hạn giờ
 
@@ -479,7 +479,7 @@ Request đầu tiên:                                                           
 
 **Chọn hạn 8,5 giây.** Hạn tính từ lúc import module handler. Cộng khoảng 0,3 giây trước đó (khởi động Python, `awslambdaric`) là khoảng 8,8 giây, còn dư hơn 1 giây so với trần cho dao động giữa các lần init. Hạn đặt qua biến môi trường `INIT_BUDGET_S`.
 
-**Kết quả đo** ([sizing.md](sizing.md) L3): không init nào quá trần, kể cả lần đầu chạy image vừa push; client chờ 9–13 giây thay vì 17–18 giây.
+**Kết quả đo** ([sizing.md](serving/sizing.md) L3): không init nào quá trần, kể cả lần đầu chạy image vừa push; client chờ 9–13 giây thay vì 17–18 giây.
 
 **Giới hạn.** Cách này không làm cold start ngắn hơn tổng thời gian import và nạp model (khoảng 10 giây); nó chỉ loại bỏ trường hợp init hai lần. Muốn ngắn hơn thì xem mục 21.
 
@@ -541,4 +541,4 @@ Mỗi dòng của `importtime.log` có thời gian riêng (`self`) và thời gi
 1. Đo hiện trạng: `uv run python measure_aws/measure_lambda_latency.py --url $(make -s aws-url)` ngay sau khi alias chuyển sang version mới (pha cold start chỉ đo được lúc này).
 2. Xác định phần lớn nhất trong bảng ở mục 18 (log `importS`, `downloadS`, `loadS`, `warmUpS`).
 3. Với import: đo `-X importtime` trong image để tìm module chậm, sửa.
-4. Deploy, đo lại bằng bước 1, ghi số vào [sizing.md](sizing.md).
+4. Deploy, đo lại bằng bước 1, ghi số vào [sizing.md](serving/sizing.md).

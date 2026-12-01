@@ -116,7 +116,7 @@ Nguồn: [`infra/app/function.tf`](../../../infra/app/function.tf), [`main.tf`](
 | Loại | Container image, `arm64` | Thư viện vượt 250 MB của gói zip; Graviton rẻ hơn x86 cùng RAM |
 | Image | `<ecr_repository_url>@<digest>` của image mới nhất trong ECR (`data.aws_ecr_image`, `most_recent = true`) | Ghim theo digest: mỗi Lambda version ghi đúng một image |
 | `image_config` | `entry_point = ["python", "-m", "awslambdaric"]`, `command = ["geolife_api.lambda_handlers.api"]` | Cùng giá trị với `ENTRYPOINT` / `CMD` của image; khai báo ở đây để function khác dùng cùng image với handler khác |
-| RAM | `api_memory = 2048` MB (~1,15 vCPU) | Request lớn nhất dùng 1,5 GB ([`sizing.md`](sizing.md)) |
+| RAM | `api_memory = 2048` MB (~1,15 vCPU) | Request lớn nhất dùng 1,5 GB ([`sizing.md`](serving/sizing.md)) |
 | Timeout | `api_timeout = 29` giây | Dưới 30 giây của API Gateway, để request quá hạn được ghi lỗi ở Lambda |
 | Reserved concurrency | `api_reserved_concurrency = 30`; 0 khi `paused = true` | Trần số request chạy cùng lúc, tức trần chi phí mỗi giờ |
 | `publish` | `true` | Mỗi lần cấu hình (`$LATEST`) đổi, Lambda đóng một version mới bất biến |
@@ -218,7 +218,7 @@ Nguồn: [`infra/app/api.tf`](../../../infra/app/api.tf).
 
 ## 8. `app`: job bất đồng bộ
 
-Nguồn: [`infra/app/async.tf`](../../../infra/app/async.tf); thiết kế ở [`async_jobs.md`](async_jobs.md).
+Nguồn: [`infra/app/async.tf`](../../../infra/app/async.tf); thiết kế ở [`async_jobs.md`](async/async_jobs.md).
 
 | Tài nguyên | Cấu hình | Vì sao |
 | --- | --- | --- |
@@ -275,7 +275,7 @@ Nguồn: [`infra/app/async.tf`](../../../infra/app/async.tf); thiết kế ở [
 | `alarm_5xx_rate_pct` | 1 | | |
 | `alarm_job_age_s` | 600 | | |
 | `drift_enabled` | `true` | | Đặt `false` để tắt lịch chạy job drift |
-| `drift_rate_minutes`, `drift_window_minutes`, `drift_lag_s` | 1, 5, 60 | | Cửa sổ đặt cho traffic replay ([`drift.md`](drift.md) mục 5) |
+| `drift_rate_minutes`, `drift_window_minutes`, `drift_lag_s` | 1, 5, 60 | | Cửa sổ đặt cho traffic replay ([`drift.md`](monitoring/drift.md) mục 5) |
 | `drift_psi_threshold` | 0,2 | | |
 | `drift_memory` | 512 | | |
 
@@ -291,7 +291,7 @@ Terraform tự nạp mọi file `*.auto.tfvars(.json)` trong thư mục stack. `
 
 `latest_model_version` là model của `$LATEST`, tức model mà Lambda version đóng tiếp theo sẽ chứa; nó không quyết định traffic. Traffic chỉ đi theo `live` và `challenger`.
 
-`canary_weight = 100` bị từ chối: chuyển hết traffic sang version mới là chốt canary, làm bằng cách đổi alias trên registry rồi `make aws-promote` ([`deploy_strategies.md`](deploy_strategies.md)).
+`canary_weight = 100` bị từ chối: chuyển hết traffic sang version mới là chốt canary, làm bằng cách đổi alias trên registry rồi `make aws-promote` ([`deploy_strategies.md`](release/deploy_strategies.md)).
 
 ## 11. Output của `app`
 
@@ -335,9 +335,9 @@ Không có access key nào trong image hay biến môi trường: function dùng
 | `make aws-build` | Build `docker/api.Dockerfile` cho `linux/arm64`, không provenance / SBOM (Lambda chỉ nhận image một nền tảng), tag `geolife-api:<git-sha>` |
 | `make aws-push` | Build rồi push lên ECR; từ chối khi còn thay đổi chưa commit (tag phải đúng với code) |
 | `make aws-export-points` | Dựng `data/serving/v_1/` từ `data/preprocess/v_1/` nếu chưa có, upload, ghi manifest sau cùng; đã có thì không ghi gì |
-| `make aws-export-drift-points` | Như trên cho `data/serving/v_2/` (`geolife_api.drift_scenarios`: `v_1` + user mô phỏng drift) |
+| `make aws-export-drift-points` | Như trên cho `data/serving/v_2/` (`geolife_ops.drift_scenarios`: `v_1` + user mô phỏng drift) |
 | `make aws-publish-model V=<n>` | Sao registry version n sang S3 kèm manifest |
-| `make aws-promote [ARGS=--champion-only\|--auto-approve]` | Đọc `@champion` / `@challenger`, phát hành lên S3 nếu thiếu, chọn hoặc đóng Lambda version, ghi `models.auto.tfvars.json`, apply ([`deployment.md`](deployment.md)) |
+| `make aws-promote [ARGS=--champion-only\|--auto-approve]` | Đọc `@champion` / `@challenger`, phát hành lên S3 nếu thiếu, chọn hoặc đóng Lambda version, ghi `models.auto.tfvars.json`, apply ([`deployment.md`](release/deployment.md)) |
 | `make aws-deploy` | `terraform apply` stack `app` theo tfvars hiện có |
 | `make aws-url` | In URL của HTTP API |
 | `make aws-smoke` | Gọi health, dự đoán, user không tồn tại, `start` sai định dạng, path lạ; kiểm mã trả về |
@@ -356,7 +356,7 @@ Không có access key nào trong image hay biến môi trường: function dùng
 
 ## 14. `app`: cảnh báo và dashboard
 
-Nguồn: [`observability.tf`](../../../infra/app/observability.tf). Cách đọc và số đo: [`monitoring.md`](monitoring.md).
+Nguồn: [`observability.tf`](../../../infra/app/observability.tf). Cách đọc và số đo: [`monitoring.md`](monitoring/monitoring.md).
 
 | Tài nguyên | Giá trị | Ghi chú |
 | --- | --- | --- |
@@ -370,15 +370,15 @@ Nguồn: [`observability.tf`](../../../infra/app/observability.tf). Cách đọc
 | Mọi alarm | `alarm_actions` và `ok_actions` là SNS; `treat_missing_data = notBreaching` | Không có request thì không có datapoint, coi là bình thường |
 | Dashboard `geolife` | 4 hàng: traffic và latency; lỗi, concurrency, hàng đợi; số điểm, abstain, confidence theo `ModelVersion`; drift và trạng thái alarm | Metric của app dùng `SEARCH` theo dimension nên model version mới tự hiện |
 
-Metric của app (namespace `Geolife`) không có tài nguyên Terraform: function ghi dòng log theo Embedded Metric Format, CloudWatch tự tạo metric ([`src/geolife_api/monitoring.py`](../../../src/geolife_api/monitoring.py)).
+Metric của app (namespace `Geolife`) không có tài nguyên Terraform: function ghi dòng log theo Embedded Metric Format, CloudWatch tự tạo metric ([`src/geolife_api/monitoring/prediction_log.py`](../../../src/geolife_api/monitoring/prediction_log.py)).
 
 ## 15. `app`: job drift
 
-Nguồn: [`drift.tf`](../../../infra/app/drift.tf). Cách tính và số đo: [`drift.md`](drift.md).
+Nguồn: [`drift.tf`](../../../infra/app/drift.tf). Cách tính và số đo: [`drift.md`](monitoring/drift.md).
 
 | Tài nguyên | Giá trị | Ghi chú |
 | --- | --- | --- |
-| Function `geolife-drift` | Cùng image với API, handler `geolife_api.drift.handler`; `drift_memory` (512 MB), timeout 120 giây; log group 30 ngày | Biến môi trường: `DRIFT_LOG_GROUPS` (log group của api, worker), `DRIFT_BASELINE_URI`, `DRIFT_WINDOW_S`, `DRIFT_LAG_S` |
+| Function `geolife-drift` | Cùng image với API, handler `geolife_api.monitoring.drift.handler`; `drift_memory` (512 MB), timeout 120 giây; log group 30 ngày | Biến môi trường: `DRIFT_LOG_GROUPS` (log group của api, worker), `DRIFT_BASELINE_URI`, `DRIFT_WINDOW_S`, `DRIFT_LAG_S` |
 | Execution role `geolife-drift` | `logs:FilterLogEvents` trên hai log group; `s3:GetObject` trên `monitoring/baseline/*`; `s3:ListBucket` giới hạn prefix đó | ListBucket để version chưa có baseline nhận 404 thay vì 403 |
 | Lần gọi bất đồng bộ | `maximum_retry_attempts = 0` | Lần chạy sau tính lại cửa sổ gần nhất |
 | Schedule `geolife-drift` | `rate(drift_rate_minutes minutes)`, input `{}`; `ENABLED` theo `drift_enabled`; không thử lại | Role `geolife-drift-scheduler` chỉ có `lambda:InvokeFunction` trên function này |

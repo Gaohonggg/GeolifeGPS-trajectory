@@ -69,7 +69,7 @@ Version mới nhận 20% traffic ngay khi bước 1 xong. Bước 0 là cách g�
 | --- | --- |
 | Tỉ lệ request tới version mới sát `canary_weight`, trong ±3 sai số chuẩn của tỉ lệ nhị thức (±12 điểm % với 100 request ở 20%) | Kiểm alias đang chia đúng; lệch xa hơn là cấu hình sai |
 | Version mới không có `5xx` | Lỗi phía server của version mới |
-| Latency p95 phía client của các request **không cold start** của version mới không quá 1,5 lần version cũ | `dbscan` chậm hơn `stay_point` trên user lớn, nên không đòi bằng nhau. Phải bỏ request có cold start ([`knowledges.md`](knowledges.md) mục 17) |
+| Latency p95 phía client của các request **không cold start** của version mới không quá 1,5 lần version cũ | `dbscan` chậm hơn `stay_point` trên user lớn, nên không đòi bằng nhau. Phải bỏ request có cold start ([`knowledges.md`](../knowledges.md) mục 17) |
 
 **Cắt traffic tới version mới ngay** (đang canary, thấy lỗi): đặt `canary_weight = 0`, `make aws-deploy`. Alias đổi trong vài giây và không đóng hộp nào. Sau đó huỷ trên registry như bước 3b để trạng thái registry khớp với AWS.
 
@@ -100,7 +100,7 @@ Registry:    @champion = v1, @challenger = v3
 | 10 | Xoá `@champion` | Promote dừng và báo lỗi; AWS giữ nguyên |
 | 11 | Không đổi alias, đã push image mới | Đóng hộp mới cho cả `@champion` và `@challenger` với image mới; tỉ lệ giữ theo `canary_weight` |
 
-Cả 11 trường hợp có test trong [`tests/test_promote.py`](../../../tests/test_promote.py), chạy trên một kệ giả (không gọi AWS).
+Cả 11 trường hợp có test trong [`tests/test_promote.py`](../../../../tests/test_promote.py), chạy trên một kệ giả (không gọi AWS).
 
 ## 6. `canary_check`: đo một canary
 
@@ -108,7 +108,7 @@ Cả 11 trường hợp có test trong [`tests/test_promote.py`](../../../tests/
 make aws-canary-check N=100
 ```
 
-[`scripts/canary_check.py`](../../../scripts/canary_check.py):
+[`scripts/canary_check.py`](../../../../scripts/canary_check.py):
 
 1. Đọc output của stack `app`: URL, hộp của `live` và `challenger`, `canary_weight` đang áp dụng.
 2. Gọi tuần tự N request `POST /v1/users/{id}/predictions`, user cách đều trong danh sách user của `data/serving/v_1/manifest.json` trên S3. Gọi tuần tự nên mỗi hộp chỉ cần một environment; cold start chỉ rơi vào request đầu tiên tới mỗi environment mới.
@@ -147,11 +147,11 @@ Hộp 7 không có cold start vì nó đã có environment ấm từ lần gọi
 
 **Metric của alias `live` theo `ExecutedVersion`** (CloudWatch, giờ Việt Nam):
 
-![Invocations của alias live theo ExecutedVersion](images/canary_invocations.png)
+![Invocations của alias live theo ExecutedVersion](../images/canary_invocations.png)
 
 08:12–08:14 là 100 request của `canary_check`: hộp 6 nhận 80, hộp 7 nhận 20. Từ 08:15, sau khi `canary_weight = 0`, 30 request đều vào hộp 6.
 
-![Duration của alias live theo ExecutedVersion](images/canary_duration.png)
+![Duration của alias live theo ExecutedVersion](../images/canary_duration.png)
 
 Trong lúc canary, `Duration` p50 của hai hộp gần nhau (khoảng 220 và 250 ms); p95 của hộp 7 (khoảng 2 040 ms) cao hơn hộp 6 (khoảng 1 440 ms), khớp cột p95 `durationMs` ở bảng trên. Metric của CloudWatch không tách cold start; điều kiện chốt dùng bảng của `canary_check`.
 
