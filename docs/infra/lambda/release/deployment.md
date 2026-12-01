@@ -54,8 +54,10 @@ Vì hộp bất biến, rollback là dán nhãn lên hộp cũ: không build, kh
 | 11 | `0d994cf406c3` | 2 048 MB | v3 | |
 | 12 | `734d2528da63` | 2 048 MB | v3 | Mỗi dự đoán một dòng log kèm metric EMF ([`monitoring.md`](../monitoring/monitoring.md)) |
 | 13 | `734d2528da63` | 2 048 MB | v1 | |
-| 14 | `6e23ef63e5bd` | 2 048 MB | v1 | Dữ liệu điểm `v_2` (`POINTS_URI`); image có job drift ([`drift.md`](../monitoring/drift.md)). Nhãn `live` |
-| 15 | `6e23ef63e5bd` | 2 048 MB | v3 | Nhãn `challenger`, nhận 20% của `live` |
+| 14 | `6e23ef63e5bd` | 2 048 MB | v1 | Dữ liệu điểm `v_2` (`POINTS_URI`); image có job drift ([`drift.md`](../monitoring/drift.md)) |
+| 15 | `6e23ef63e5bd` | 2 048 MB | v3 | |
+| 16 | `0a1508153b69` | 2 048 MB | v3 | Code chia thành `app/`, `jobs/`, `monitoring/`; công cụ dev chuyển sang `geolife_ops` (không vào image). Nhãn `challenger`, nhận 20% của `live` |
+| 17 | `0a1508153b69` | 2 048 MB | v1 | Nhãn `live` |
 
 Hộp 5 cho thấy Lambda đóng hộp theo thay đổi của `$LATEST`, không tìm hộp cũ trùng cấu hình. Việc tìm hộp cũ để dùng lại là của `make aws-promote`.
 

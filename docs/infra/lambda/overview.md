@@ -54,11 +54,11 @@ flowchart LR
   subgraph fn["Lambda function geolife-api"]
     live["alias live"]
     chal["alias challenger"]
-    v14["Lambda version 14<br/>registry v1 · stay_point v1"]
-    v15["Lambda version 15<br/>registry v3 · dbscan v1"]
-    live -->|"80%"| v14
-    live -->|"20% (canary_weight)"| v15
-    chal --> v15
+    v17["Lambda version 17<br/>registry v1 · stay_point v1"]
+    v16["Lambda version 16<br/>registry v3 · dbscan v1"]
+    live -->|"80%"| v17
+    live -->|"20% (canary_weight)"| v16
+    chal --> v16
   end
 
   apigw --> live
