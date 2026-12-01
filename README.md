@@ -20,14 +20,14 @@ Từ quỹ đạo GPS của bộ [GeoLife Trajectories 1.3](https://www.microsof
 | `models_tuning/<tên>/v_<k>/` | `config.yaml` (tham số + version dữ liệu) + `tuning.ipynb` (cách chọn từng tham số, chạy trên `dev`) |
 | `results/data_v<n>/<tên>_v<k>/<split>/` | `predictions.csv`, `metrics.json` của một lần chạy |
 | `docs/` | Tài liệu, đọc theo thứ tự bên dưới; `openapi.yaml` là contract của API |
-| `src/geolife_api/` | API theo contract `docs/openapi.yaml`: đọc điểm của user qua một nguồn điểm (`service.PointStore`, hiện thực là `points.S3PointStore` trên S3 hoặc thư mục local), chạy model version nạp từ MLflow registry trên Databricks hoặc bản phát hành trên S3 (`main` là phần HTTP, `service` là logic). `export_points` dựng điểm theo user cho API và upload lên S3; `lambda_handlers` là handler trên AWS Lambda (`api`: event của API Gateway → app FastAPI qua Mangum; `worker`: job từ hàng đợi SQS); `jobs`, `worker` là bảng / hàng đợi job và worker chạy job |
+| `src/geolife_api/` | API theo contract `docs/openapi.yaml`: đọc điểm của user qua một nguồn điểm (`service.PointStore`, hiện thực là `points.S3PointStore` trên S3 hoặc thư mục local), chạy model version nạp từ MLflow registry trên Databricks hoặc bản phát hành trên S3 (`main` là phần HTTP, `service` là logic). `export_points` dựng điểm theo user cho API và upload lên S3; `lambda_handlers` là handler trên AWS Lambda (`api`: event của API Gateway → app FastAPI qua Mangum; `worker`: job từ hàng đợi SQS); `jobs`, `worker` là bảng / hàng đợi job và worker chạy job; `monitoring` ghi dòng log dự đoán (log + metric EMF); `drift` là job drift (PSI so với baseline theo model version), `drift_scenarios` dựng bản dữ liệu điểm có user mô phỏng drift |
 | `docker/` | `api.Dockerfile`: image của API trên Lambda (`linux/arm64`, chỉ chứa `geolife_api`) |
 | `scripts/` | `promote.py`: đổi alias `@champion` / `@challenger` trên registry thành Lambda version cho alias `live` / `challenger` (phát hành lên S3 và đóng Lambda version nếu thiếu); `canary_check.py`: đo một canary qua HTTP API theo Lambda version; `run_job.py`: gửi một job, poll, so với response sync |
-| `measure_aws/` | Phép đo trên AWS: hàm dùng chung (`aws.py`, `load_test.py` + `locustfile.py` cho load test, `measure_lambda_latency.py`) và notebook đo (`monitoring.ipynb`); bảng và hình trong `docs/infra/lambda/` lấy từ đây. Kết quả thô ở `measure_aws/results/` (không commit) |
-| `infra/` | Terraform, mỗi thư mục một stack: `bootstrap` (bucket state), `foundation` (bucket artifacts, ECR, budget), `app` (function Lambda, alias `live` / `challenger`, Function URL, HTTP API, hàng đợi SQS, bảng DynamoDB, function worker) |
+| `measure_aws/` | Phép đo trên AWS: hàm dùng chung (`aws.py`, `load_test.py` + `locustfile.py` cho load test, `measure_lambda_latency.py`) và notebook đo (`monitoring.ipynb`, `drift.ipynb`); bảng và hình trong `docs/infra/lambda/` lấy từ đây. Kết quả thô ở `measure_aws/results/` (không commit) |
+| `infra/` | Terraform, mỗi thư mục một stack: `bootstrap` (bucket state), `foundation` (bucket artifacts, ECR, budget), `app` (function Lambda, alias `live` / `challenger`, Function URL, HTTP API, hàng đợi SQS, bảng DynamoDB, function worker; alarm, SNS, dashboard; job drift theo lịch) |
 | `.env.example` | Biến môi trường ở local (token Databricks, MLflow); `make env` copy thành `.env` (không commit) |
-| `tests/` | `test_parity` (chạy từng user, đọc từ `points.parquet` và từ bản dựng cho API, khớp kết quả chạy hàng loạt), `test_mlflow_model`, `test_publish`, `test_export_points`, `api/` (HTTP với nguồn điểm / model giả; handler Lambda với event mẫu của API Gateway; `S3PointStore`; job và worker với DynamoDB / SQS giả của moto), `integration/` (với API đang chạy, theo `API_URL`) |
-| `data/` | Không commit. `Geolife_Trajectories/` là dữ liệu gốc; `preprocess/v_<n>/` là output của từng version preprocess; `serving/v_<n>/` là điểm theo user cho API, dựng từ `preprocess/v_<n>/` |
+| `tests/` | `test_parity` (chạy từng user, đọc từ `points.parquet` và từ bản dựng cho API, khớp kết quả chạy hàng loạt), `test_mlflow_model`, `test_publish`, `test_export_points`, `test_drift_scenarios`, `api/` (HTTP với nguồn điểm / model giả; handler Lambda với event mẫu của API Gateway; `S3PointStore`; job và worker với DynamoDB / SQS giả của moto; dòng log dự đoán; PSI và job drift), `integration/` (với API đang chạy, theo `API_URL`) |
+| `data/` | Không commit. `Geolife_Trajectories/` là dữ liệu gốc; `preprocess/v_<n>/` là output của từng version preprocess; `serving/v_<n>/` là điểm theo user cho API: `v_1` dựng từ `preprocess/v_1/`, `v_2` là `v_1` cộng user mô phỏng drift |
 
 **Quản lý version:** preprocess và model đều có version riêng, mỗi version là một thư mục có `config.yaml`. Khi đã có kết quả dựa trên một version thì không
 sửa version đó nữa: đổi tham số thì tạo version mới. Config của model ghi `data_version` để biết nó được tuning trên dữ liệu nào.
@@ -43,8 +43,9 @@ sửa version đó nữa: đổi tham số thì tạo version mới. Config củ
 7. [`docs/confidence.md`](docs/confidence.md): confidence của từng dự đoán home / office (lấy mẫu lại theo tuần), ví dụ cách tính.
 8. [`docs/models/dbscan_v1.md`](docs/models/dbscan_v1.md): model dbscan v1 (DBSCAN trên ô lưới, trọng số thời gian, mỗi cụm là một place; toạ độ ô = tâm hình học), cách chọn từng tham số, kết quả holdout.
 9. [`docs/models/dbscan_v2.md`](docs/models/dbscan_v2.md): model dbscan v2 (toạ độ ô = trung bình có trọng số thời gian của các điểm trong ô), cùng quy trình chọn tham số với dbscan v1.
-10. [`docs/infra/fargate/`](docs/infra/fargate/overview.md): phương án triển khai bằng ECS Fargate + RDS (code ở nhánh `fargate`): hạ tầng qua sơ đồ, giá trị cấu hình của từng stack ([`config_relation.md`](docs/infra/fargate/config_relation.md)), kiến thức nền ([`knowledges.md`](docs/infra/fargate/knowledges.md)), số đo RAM và thời gian để chọn cỡ task ([`task_sizing.md`](docs/infra/fargate/task_sizing.md)).
-11. [`docs/infra/lambda/`](docs/infra/lambda/overview.md): phương án AWS Lambda đang chạy (nhánh `main`): kiến trúc, dữ liệu trên S3, phát hành và canary, cấu hình, số đo, kiến thức nền. Bắt đầu từ [`overview.md`](docs/infra/lambda/overview.md); trang này có danh sách các trang còn lại.
+10. [`docs/api_design.md`](docs/api_design.md): nguyên tắc của contract [`docs/openapi.yaml`](docs/openapi.yaml): contract-first, version của API và của model, dạng lỗi, abstain không phải lỗi.
+11. [`docs/infra/fargate/`](docs/infra/fargate/overview.md): phương án triển khai bằng ECS Fargate + RDS (code ở nhánh `fargate`): hạ tầng qua sơ đồ, giá trị cấu hình của từng stack ([`config_relation.md`](docs/infra/fargate/config_relation.md)), kiến thức nền ([`knowledges.md`](docs/infra/fargate/knowledges.md)), số đo RAM và thời gian để chọn cỡ task ([`task_sizing.md`](docs/infra/fargate/task_sizing.md)).
+12. [`docs/infra/lambda/`](docs/infra/lambda/overview.md): phương án AWS Lambda đang chạy (nhánh `main`): kiến trúc, dữ liệu trên S3, phát hành và canary, sync / async, monitoring và drift, cấu hình, số đo, kiến thức nền. Bắt đầu từ [`overview.md`](docs/infra/lambda/overview.md); trang này có danh sách các trang còn lại.
 
 ## Chạy lại
 
@@ -94,6 +95,13 @@ chi tiết ở [`docs/infra/lambda/serving_data.md`](docs/infra/lambda/serving_d
 
 ```bash
 make aws-export-points
+```
+
+API đang đọc `data/serving/v_2/`: mọi file của `v_1` giữ nguyên, thêm hai bản biến đổi của mỗi user để thử phát hiện
+drift ([`docs/infra/lambda/drift.md`](docs/infra/lambda/drift.md) mục 6):
+
+```bash
+make aws-export-drift-points
 ```
 
 ## Image của API

@@ -50,8 +50,12 @@ Vì hộp bất biến, rollback là dán nhãn lên hộp cũ: không build, kh
 | 7 | `8a31e3ba7ab2` | 2 048 MB | v3 | Hộp mới trong canary v1 → v3 |
 | 8 | `c0f79ff285f0` | 2 048 MB | v3 | `servers` trong OpenAPI là URL tương đối (Swagger UI gọi đúng host) |
 | 9 | `c0f79ff285f0` | 2 048 MB | v1 | |
-| 10 | `0d994cf406c3` | 2 048 MB | v1 | Job bất đồng bộ: thêm `JOBS_TABLE`, `JOBS_QUEUE_URL`, `JOB_TTL_DAYS` ([`async_jobs.md`](async_jobs.md)). Nhãn `live` |
-| 11 | `0d994cf406c3` | 2 048 MB | v3 | Nhãn `challenger`, nhận 20% của `live` |
+| 10 | `0d994cf406c3` | 2 048 MB | v1 | Job bất đồng bộ: thêm `JOBS_TABLE`, `JOBS_QUEUE_URL`, `JOB_TTL_DAYS` ([`async_jobs.md`](async_jobs.md)) |
+| 11 | `0d994cf406c3` | 2 048 MB | v3 | |
+| 12 | `734d2528da63` | 2 048 MB | v3 | Mỗi dự đoán một dòng log kèm metric EMF ([`monitoring.md`](monitoring.md)) |
+| 13 | `734d2528da63` | 2 048 MB | v1 | |
+| 14 | `6e23ef63e5bd` | 2 048 MB | v1 | Dữ liệu điểm `v_2` (`POINTS_URI`); image có job drift ([`drift.md`](drift.md)). Nhãn `live` |
+| 15 | `6e23ef63e5bd` | 2 048 MB | v3 | Nhãn `challenger`, nhận 20% của `live` |
 
 Hộp 5 cho thấy Lambda đóng hộp theo thay đổi của `$LATEST`, không tìm hộp cũ trùng cấu hình. Việc tìm hộp cũ để dùng lại là của `make aws-promote`.
 
@@ -134,7 +138,7 @@ Thứ tự trên một tài khoản mới (mỗi bước cần bước trước)
 | 1 | `aws login --profile geolife-dev`; `make aws-whoami` | Credential |
 | 2 | `make tf-init S=bootstrap`, `make tf-apply S=bootstrap` | Bucket state |
 | 3 | Điền `infra/foundation/terraform.tfvars` (`alert_email`); `make tf-init S=foundation`, `make tf-apply S=foundation` | Bucket artifacts, ECR, budget |
-| 4 | `make aws-export-points` | `data/serving/v_1/` trên S3 (cần `data/preprocess/v_1/` ở local) |
+| 4 | `make aws-export-points`; `make aws-export-drift-points` | `data/serving/v_1/`, `v_2/` trên S3 (cần `data/preprocess/v_1/` ở local); stack `app` đọc `v_2` |
 | 5 | `make aws-push` | Image đầu tiên trong ECR |
 | 6 | Gắn `@champion` trên registry; `make tf-init S=app`; `make aws-promote` | Function, hộp đầu tiên, alias, HTTP API. `models.auto.tfvars.json` chưa có thì promote tạo, đóng hộp đầu với model của `@champion` |
 | 7 | `make aws-smoke`; `API_URL=$(make -s aws-url) uv run pytest -m integration` | Kiểm tra trên URL thật |
@@ -156,7 +160,7 @@ Không stack nào phải huỷ sau mỗi phiên: khi không có request, functio
 | Thứ | Nơi lưu | Đặc điểm |
 | --- | --- | --- |
 | Model (registry version n) | S3 `geolife-<account_id>-artifacts/models/geolife_home_office/v=<n>/model/` + `manifest.json` | Bản sao bất biến của registry; có manifest mới coi là đã phát hành |
-| Dữ liệu điểm | S3 `…/data/serving/v_1/points/user=<id>.parquet` | Đọc ở mỗi request ([`serving_data.md`](serving_data.md)) |
+| Dữ liệu điểm | S3 `…/data/serving/v_<data_version>/points/user=<id>.parquet` | Đọc ở mỗi request ([`serving_data.md`](serving_data.md)) |
 | Code | ECR `geolife-api:<git-sha>` | Tag không ghi đè; giữ 5 image có tag gần nhất; function ghim theo digest |
 | `$LATEST` | Cấu hình của function `geolife-api` trong dịch vụ Lambda | Image (digest), RAM, timeout, `MODEL_URI`, `POINTS_URI` |
 | Hộp (Lambda version) | Dịch vụ Lambda | Bản chụp bất biến của `$LATEST`. Hộp chứa *địa chỉ* model (`MODEL_URI`), không chứa file model |

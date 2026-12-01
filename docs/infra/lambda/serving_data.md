@@ -27,7 +27,7 @@ Nguồn là `data/preprocess/v_1/points.parquet`: 24 091 430 điểm của 182 u
 
 ## 3. Bố cục
 
-Cùng một bố cục ở thư mục local và trên S3; `data_version` trùng với version của preprocess.
+Cùng một bố cục ở thư mục local và trên S3. `v_1` dựng từ preprocess `v_1`. `v_2`, bản stack `app` đang đọc, gồm mọi file của `v_1` (giữ nguyên từng byte) và hai bản biến đổi của mỗi user để thử phát hiện drift (user_id 10000 + u, 20000 + u; [`src/geolife_api/drift_scenarios.py`](../../../src/geolife_api/drift_scenarios.py)).
 
 ```
 s3://geolife-<account_id>-artifacts/data/serving/v_1/      (local: data/serving/v_1/)
@@ -51,8 +51,9 @@ s3://geolife-<account_id>-artifacts/data/serving/v_1/      (local: data/serving/
 
 | Trường | Nội dung |
 | --- | --- |
-| `data_version` | Version của preprocess nguồn |
-| `source` | Đường dẫn và SHA-256 của `points.parquet` nguồn |
+| `data_version` | Version của bản dựng |
+| `source` | Đường dẫn và SHA-256 của nguồn: `points.parquet` của preprocess (`v_1`), `manifest.json` của `v_1` (`v_2`) |
+| `derived` | Chỉ có ở `v_2`: tham số của từng phép biến đổi và seed |
 | `format` | `compression`, `row_group_size` |
 | `schema` | Kiểu của từng cột |
 | `n_users`, `n_points` | Tổng số user, tổng số điểm |
@@ -62,8 +63,9 @@ s3://geolife-<account_id>-artifacts/data/serving/v_1/      (local: data/serving/
 ## 4. Dựng và upload
 
 ```bash
-make serving-points       # dựng data/serving/v_1/ từ data/preprocess/v_1/ ở local
-make aws-export-points    # dựng (nếu chưa có) rồi upload lên S3
+make serving-points             # dựng data/serving/v_1/ từ data/preprocess/v_1/ ở local
+make aws-export-points          # dựng (nếu chưa có) rồi upload lên S3
+make aws-export-drift-points    # như trên cho data/serving/v_2/
 ```
 
 Bản dựng được ghi một lần, như bản phát hành model trên S3: các file của user ghi trước, `manifest.json` ghi sau cùng. Có manifest thì bản dựng mới hoàn chỉnh. Một lần chạy bị ngắt giữa chừng (vd. mất kết nối khi upload) để lại các file nhưng không có manifest; chạy lại thì ghi lại các file từ đầu rồi mới ghi manifest.

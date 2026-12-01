@@ -52,11 +52,19 @@ def ts(ms: float) -> str:
 # ---- gọi API ----
 
 def predict(url: str, user: int, start: str | None = None, end: str | None = None, timeout: float = 35) -> dict:
-    """Một request sync; trả status, thời gian phía client, cold start, request id của API Gateway."""
+    """Một request sync; trả status, thời gian phía client, cold start, request id của API Gateway.
+
+    Không nhận được response trong `timeout` giây (mất mạng, máy đo bị treo) thì status là "no_response", để một
+    request hỏng không làm dừng cả lần replay.
+    """
     params = {k: v for k, v in (("start", start), ("end", end)) if v}
     t = now_ms()
     t0 = time.perf_counter()
-    r = httpx.post(f"{url}/v1/users/{user}/predictions", params=params, timeout=timeout)
+    try:
+        r = httpx.post(f"{url}/v1/users/{user}/predictions", params=params, timeout=timeout)
+    except httpx.TransportError:
+        return {"user": user, "status": "no_response", "t": t, "clientMs": round((time.perf_counter() - t0) * 1000),
+                "cold": False, "apigwRequestId": None}
     return {"user": user, "status": r.status_code, "t": t, "clientMs": round((time.perf_counter() - t0) * 1000),
             "cold": r.headers.get("x-cold-start") == "1", "apigwRequestId": r.headers.get("apigw-requestid")}
 
@@ -137,7 +145,7 @@ def log_events(group: str, start_ms: int, end_ms: int, pattern: str = "") -> lis
     logs = session().client("logs")
     out = []
     for page in logs.get_paginator("filter_log_events").paginate(
-            logGroupName=group, startTime=start_ms, endTime=end_ms, filterPattern=pattern):
+            logGroupName=group, startTime=int(start_ms), endTime=int(end_ms), filterPattern=pattern):
         for e in page["events"]:
             try:
                 msg = json.loads(e["message"])

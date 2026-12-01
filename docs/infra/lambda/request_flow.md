@@ -33,7 +33,7 @@ flowchart LR
     mangum["Mangum"]
     app["FastAPI app"]
   end
-  s3[("S3<br/>data/serving/v_1<br/>models/…")]
+  s3[("S3<br/>data/serving/v_2<br/>models/…")]
 
   client -- "HTTP request" --> gw
   gw -- "Invoke: event JSON" --> svc
@@ -100,7 +100,7 @@ Dịch vụ Lambda giữ event trong lúc:
 ```
 Lambda khởi động container từ image trong ECR, đặt biến môi trường của Lambda version:
   MODEL_URI  = s3://geolife-<account_id>-artifacts/models/geolife_home_office/v=1/model
-  POINTS_URI = s3://geolife-<account_id>-artifacts/data/serving/v_1
+  POINTS_URI = s3://geolife-<account_id>-artifacts/data/serving/v_2
 ENTRYPOINT: python -m awslambdaric geolife_api.lambda_handlers.api
   awslambdaric import geolife_api.lambda_handlers rồi lấy thuộc tính `api` → lambda_handlers._init():
     1. Settings() đọc MODEL_URI, POINTS_URI
@@ -151,7 +151,7 @@ FastAPI xử lý như khi chạy bằng uvicorn:
 
 1. Khớp route `POST /v1/users/{user_id}/predictions`; `user_id = 5` là số nguyên không âm.
 2. `service.parse_time("start", …)` → `2009-01-01 00:00 UTC`.
-3. `store.user_exists(5)` → `HEAD s3://…/data/serving/v_1/points/user=5.parquet` → `200`.
+3. `store.user_exists(5)` → `HEAD s3://…/data/serving/v_2/points/user=5.parquet` → `200`.
 4. `store.fetch_points(5, start)`:
    - GET `Range` 64 KB cuối file: footer, có min / max `ts_utc` của từng row group.
    - Giữ các row group có điểm từ `start` trở đi; GET `Range` phần dữ liệu của chúng.

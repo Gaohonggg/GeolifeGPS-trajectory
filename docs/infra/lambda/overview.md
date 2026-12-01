@@ -14,6 +14,7 @@ API dự đoán home / office (`docs/openapi.yaml`) chạy trên AWS Lambda sau 
 | [`sizing.md`](sizing.md) | Số đo RAM, pha init, thời gian request dùng để chọn cỡ function |
 | [`sync_vs_async.md`](sync_vs_async.md) | Load test hai cách gọi: latency, throughput, lỗi, cold start, độ sâu hàng đợi; dùng cách nào khi nào |
 | [`monitoring.md`](monitoring.md) | Log dự đoán, metric của app (EMF), dashboard, alarm; độ trễ của log / metric, thời gian phát hiện sự cố, chi phí |
+| [`drift.md`](drift.md) | Phát hiện drift: PSI so với baseline theo model version, job theo lịch, alarm; mô phỏng drift trên dữ liệu tĩnh và kết quả đo |
 | [`knowledges.md`](knowledges.md) | Kiến thức nền: parquet trên S3, execution environment, version / alias, HTTP API, canary, cold start |
 
 Phương án trước đó (ECS Fargate + RDS) ở [`../fargate/`](../fargate/overview.md), code ở nhánh `fargate`.
@@ -24,7 +25,7 @@ Phương án trước đó (ECS Fargate + RDS) ở [`../fargate/`](../fargate/ov
 flowchart LR
   subgraph dev["Máy dev"]
     nb["notebook tuning<br/>geolife.register"]
-    exp["make aws-export-points"]
+    exp["make aws-export-drift-points"]
     push["make aws-push"]
     promote["make aws-promote"]
     tf["Terraform"]
@@ -32,7 +33,7 @@ flowchart LR
 
   reg["MLflow registry (Databricks)<br/>@champion · @challenger"]
   ecr[("ECR<br/>geolife-api:&lt;git-sha&gt;")]
-  s3[("S3 artifacts<br/>models/…/v=&lt;n&gt;/<br/>data/serving/v_1/")]
+  s3[("S3 artifacts<br/>models/…/v=&lt;n&gt;/<br/>data/serving/v_2/<br/>monitoring/baseline/")]
 
   nb --> reg
   reg -->|"phát hành bản sao bất biến"| s3
@@ -47,11 +48,11 @@ flowchart LR
   subgraph fn["Lambda function geolife-api"]
     live["alias live"]
     chal["alias challenger"]
-    v10["Lambda version 10<br/>registry v1 · stay_point v1"]
-    v11["Lambda version 11<br/>registry v3 · dbscan v1"]
-    live -->|"80%"| v10
-    live -->|"20% (canary_weight)"| v11
-    chal --> v11
+    v14["Lambda version 14<br/>registry v1 · stay_point v1"]
+    v15["Lambda version 15<br/>registry v3 · dbscan v1"]
+    live -->|"80%"| v14
+    live -->|"20% (canary_weight)"| v15
+    chal --> v15
   end
 
   apigw --> live
@@ -67,6 +68,11 @@ flowchart LR
   worker -->|"claim / kết quả"| ddb
   s3 -.-> worker
   worker --> cw
+
+  sched{{"EventBridge Scheduler<br/>mỗi phút"}} --> drift["Lambda function geolife-drift"]
+  cw -->|"log dự đoán 5 phút gần nhất"| drift
+  s3 -.->|"baseline"| drift
+  drift -->|"DriftPSI"| alarm{{"alarm → SNS → email"}}
 ```
 
 Trạng thái trong sơ đồ là trạng thái đang deploy: alias `live` chạy registry v1 và chia 20% request sang registry v3 (canary), alias `challenger` trỏ vào registry v3.
@@ -85,25 +91,28 @@ Trạng thái trong sơ đồ là trạng thái đang deploy: alias `live` chạ
 | **Alias `challenger` + Function URL** | Trỏ vào Lambda version của `@challenger` (không có thì trùng `live`). Function URL dùng `AWS_IAM`: chỉ request ký SigV4 bằng credential trong tài khoản mới gọi được | Stack `app` |
 | **Image `geolife-api`** | Python 3.12 slim + thư viện serve + `geolife_api`; `awslambdaric` nhận event, Mangum chuyển event thành request cho app FastAPI | `docker/api.Dockerfile`, `make aws-push` |
 | **S3 `models/<model>/v=<n>/`** | Bản sao bất biến của registry version n (thư mục MLflow model, có code thuật toán) + `manifest.json`. Function nạp model từ đây, không gọi Databricks | `geolife.publish`, tự chạy trong `make aws-promote` |
-| **S3 `data/serving/v_1/`** | Điểm GPS, mỗi user một file parquet sort theo thời gian + `manifest.json` | `make aws-export-points` |
+| **S3 `data/serving/v_<n>/`** | Điểm GPS, mỗi user một file parquet sort theo thời gian + `manifest.json`. API đọc `v_2`: mọi file của `v_1` cộng hai bản biến đổi của mỗi user để thử drift | `make aws-export-points`, `make aws-export-drift-points` |
 | **Registry trên Databricks** | Nơi đăng ký model version; alias `@champion` / `@challenger` quyết định version nào được deploy | Notebook tuning |
 | **CloudWatch Logs** | `/aws/lambda/geolife-api`, `/aws/lambda/geolife-worker` (log JSON của function, 30 ngày; mỗi dự đoán một dòng `event = "prediction"`) và `/aws/apigateway/geolife-api` (access log, 14 ngày); metric của Lambda tách theo `ExecutedVersion` | Stack `app` |
-| **Metric `Geolife`, alarm, SNS `geolife-alerts`, dashboard `geolife`** | Metric của app tách từ dòng log dự đoán (EMF) theo `Function` và `ModelVersion`; 8 alarm (latency, 5xx, throttle, lỗi function, job chờ lâu, DLQ) gửi email qua SNS; dashboard 4 hàng ([`monitoring.md`](monitoring.md)) | Stack `app`, `observability.tf`; metric do function ghi |
+| **Metric `Geolife`, alarm, SNS `geolife-alerts`, dashboard `geolife`** | Metric của app tách từ dòng log dự đoán (EMF) theo `Function` và `ModelVersion`; alarm (latency, 5xx, throttle, lỗi function, job chờ lâu, DLQ, drift) gửi email qua SNS; dashboard 4 hàng ([`monitoring.md`](monitoring.md)) | Stack `app`, `observability.tf`; metric do function ghi |
+| **Function `geolife-drift` + EventBridge Scheduler** | Mỗi phút so log dự đoán của 5 phút gần nhất với baseline của từng model version (PSI), phát metric `DriftPSI`; alarm `geolife-drift-psi` khi PSI > 0,2 ([`drift.md`](drift.md)) | Stack `app`, `drift.tf` |
+| **S3 `monitoring/baseline/model_v=<n>/`** | Baseline drift của registry version n; ghi một lần | `make aws-drift-baseline` |
 | **Bucket state, ECR, budget** | Terraform state; kho image; email khi chi phí tháng vượt 50% / 100% của 20 USD | Stack `bootstrap`, `foundation` |
 
-Không có VPC, load balancer, database hay thành phần nào chạy theo giờ: khi không có request, hệ thống chỉ tốn tiền lưu trữ.
+Không có VPC, load balancer, database hay thành phần nào tính tiền theo giờ. Khi không có request, hệ thống tốn tiền lưu trữ, metric riêng, dashboard và các lần chạy của job drift mỗi phút ([`drift.md`](drift.md) D8).
 
 ## 3. Code nằm đâu, chạy ở đâu
 
 | Thư mục / file | Vai trò | Chạy ở đâu |
 | --- | --- | --- |
-| `src/geolife_api/` | App FastAPI (`main`, `service`, `schemas`, `errors`), nạp model (`model`), nguồn điểm (`points.S3PointStore`), bảng và hàng đợi job (`jobs`), worker của job (`worker`), handler Lambda `api` / `worker` (`lambda_handlers`), log dự đoán và metric (`monitoring`), dựng dữ liệu điểm (`export_points`) | Trong image trên Lambda |
+| `src/geolife_api/` | App FastAPI (`main`, `service`, `schemas`, `errors`), nạp model (`model`), nguồn điểm (`points.S3PointStore`), bảng và hàng đợi job (`jobs`), worker của job (`worker`), handler Lambda `api` / `worker` (`lambda_handlers`), log dự đoán và metric (`monitoring`), job drift (`drift`) | Trong image trên Lambda |
+| `src/geolife_api/export_points.py`, `drift_scenarios.py` | Dựng dữ liệu điểm `v_1` từ preprocess; dựng `v_2` = `v_1` + user mô phỏng drift; upload lên S3 | Máy dev |
 | `src/geolife/` | Code thuật toán; `register` (đăng ký vào registry), `publish` (sao sang S3) | Máy dev. Code thuật toán lên Lambda bên trong thư mục MLflow model, không nằm trong image |
 | `docker/api.Dockerfile` | Image của API | `make aws-build` / `aws-push` |
 | `scripts/promote.py` | Đọc alias registry, phát hành lên S3, chọn Lambda version cho alias `live` / `challenger` | Máy dev |
 | `scripts/canary_check.py` | Gửi request qua HTTP API, thống kê theo Lambda version, kiểm điều kiện chốt canary | Máy dev |
 | `scripts/run_job.py` | Gửi một job, poll tới khi xong, in các mốc thời gian, so với response sync | Máy dev (`make aws-job`) |
-| `measure_aws/` | Phép đo trên AWS: load test sync và async (`load_test.py`, `locustfile.py`, [`sync_vs_async.md`](sync_vs_async.md)); cold start và thời gian request (`measure_lambda_latency.py`, [`sizing.md`](sizing.md)); notebook `monitoring.ipynb` ([`monitoring.md`](monitoring.md)) | Máy dev |
+| `measure_aws/` | Phép đo trên AWS: load test sync và async (`load_test.py`, `locustfile.py`, [`sync_vs_async.md`](sync_vs_async.md)); cold start và thời gian request (`measure_lambda_latency.py`, [`sizing.md`](sizing.md)); notebook `monitoring.ipynb` ([`monitoring.md`](monitoring.md)), `drift.ipynb` ([`drift.md`](drift.md)) | Máy dev |
 | `infra/bootstrap`, `infra/foundation`, `infra/app` | Ba stack Terraform | Máy dev |
 | `Makefile` | Lối vào của mọi lệnh: `make aws-*` / `make tf-*` cho AWS, `make test` cho test | Máy dev |
 
@@ -113,7 +122,7 @@ Không có VPC, load balancer, database hay thành phần nào chạy theo giờ
 flowchart TB
   b["bootstrap<br/>bucket tfstate"]
   f["foundation<br/>S3 artifacts · ECR · budget"]
-  a["app<br/>function API · alias live / challenger<br/>Function URL · HTTP API · log group<br/>SQS · DynamoDB · function worker"]
+  a["app<br/>function API · alias live / challenger<br/>Function URL · HTTP API · log group<br/>SQS · DynamoDB · function worker<br/>alarm · dashboard · job drift"]
   b -->|"giữ state của"| f & a
   f -->|"output: bucket, ECR"| a
 ```
@@ -122,7 +131,7 @@ flowchart TB
 | --- | --- | --- |
 | `bootstrap` | ~0 | Tạo một lần; state ở local |
 | `foundation` | Lưu trữ S3 / ECR | Luôn bật |
-| `app` | Theo request (Lambda, API Gateway, SQS, DynamoDB) và theo dung lượng log | Luôn bật; không phải dựng / huỷ mỗi phiên |
+| `app` | Theo request (Lambda, API Gateway, SQS, DynamoDB), theo dung lượng log, theo metric riêng và alarm; job drift chạy mỗi phút | Luôn bật; không phải dựng / huỷ mỗi phiên |
 
 ## 5. Các luồng chính
 
@@ -176,7 +185,8 @@ model mới: gắn alias trên registry ─► make aws-promote        (phát h�
 | SQS, DynamoDB on-demand | ~0,4 USD/triệu request SQS; ~1,4 USD/triệu lần ghi, ~0,3 USD/triệu lần đọc DynamoDB | Một job ≈ 3 request SQS (gửi, nhận, xoá) + 3 lần ghi, vài lần đọc DynamoDB. Long polling rỗng khi rảnh: 0,6–1 triệu request/tháng ([`async_jobs.md`](async_jobs.md) mục 6) |
 | CloudWatch Logs | ~0,7 USD/GB ghi vào | |
 | CloudWatch metric riêng, alarm, dashboard | 0,30 USD/metric/tháng; 0,10 USD/metric mà alarm đọc/tháng; 3 USD/dashboard/tháng | 30 metric riêng (10 tên × 3 tổ hợp `Function`, `ModelVersion`), 9 metric của alarm, 1 dashboard: tối đa khoảng 13 USD/tháng; dòng log dự đoán 1,18 GB mỗi 1 triệu dự đoán ([`monitoring.md`](monitoring.md) M6) |
-| S3, ECR | ~0,025 USD/GB/tháng; ~0,1 USD/GB/tháng | Dữ liệu điểm ~0,63 GB, model, vài image |
+| Job drift | Lambda mỗi phút (~0,25 giây × 512 MB); 3 metric `DriftPSI`; 2 alarm | Khoảng 1,2 USD/tháng, chủ yếu là metric ([`drift.md`](drift.md) D8) |
+| S3, ECR | ~0,025 USD/GB/tháng; ~0,1 USD/GB/tháng | Dữ liệu điểm ~2,2 GB (`v_1` 0,6 GB, `v_2` 1,6 GB), model, vài image |
 
 **Trần chi phí khi URL bị gọi liên tục:** reserved concurrency 30 × 2 GB × 3 600 giây ≈ 2,9 USD/giờ cho function API, cộng 10 worker × 2 GB × 3 600 giây ≈ 1 USD/giờ khi job dồn liên tục (giá arm64 ~0,0000133 USD/GB-giây). Chi phí chỉ phát sinh khi có request: trần chỉ là mức tối đa. Budget 20 USD/tháng ở `foundation` gửi email ở 50% và 100%.
 
@@ -198,3 +208,5 @@ Bẫy chi phí đã chặn trong cấu hình:
 | Kiểm tra | `make aws-smoke`; `API_URL=$(make -s aws-url) uv run pytest -m integration`; `make aws-canary-check`; `make aws-job U=83`; `make aws-dlq`; `make aws-load` |
 | Gọi thẳng version mới | `make aws-call-challenger P=/v1/users/5/predictions` |
 | Chặn mọi request / bật lại | `make aws-pause` / `make aws-resume` |
+| Model version mới cần baseline drift | Gửi traffic tham chiếu vào Lambda version của nó → `make aws-drift-baseline V=<n> START=... END=...` |
+| Xem drift ngay | `make aws-drift` |

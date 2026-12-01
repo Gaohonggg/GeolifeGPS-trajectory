@@ -99,7 +99,7 @@ Bốn hàng, theo bốn tín hiệu ở mục 1 và phần riêng của model ([
 | 1 | Request, 4xx, 5xx của HTTP API; latency p50 / p95 / p99 của HTTP API; `RequestMs` p95 theo model version, sync và job |
 | 2 | Concurrency và throttle của hai function; lỗi function và cold start; hàng đợi job (đang chờ, đang xử lý, DLQ, tuổi message cũ nhất) |
 | 3 | `NPoints` p50 / p95; tỉ lệ abstain home / office theo model version; confidence trung vị theo model version |
-| 4 | Ô dành cho drift (chưa có metric); trạng thái các alarm |
+| 4 | Drift theo model version (do job drift phát); trạng thái các alarm |
 
 `make aws-dashboard` in link của dashboard trên console.
 

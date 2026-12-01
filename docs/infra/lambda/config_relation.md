@@ -15,6 +15,7 @@ Nguồn: [`infra/`](../../../infra) (ba stack `bootstrap`, `foundation`, `app`) 
 | 12 | Ai gọi ai, bằng quyền gì |
 | 13 | Makefile: các lệnh AWS |
 | 14 | `app`: cảnh báo và dashboard (SNS, alarm, dashboard) |
+| 15 | `app`: job drift (function, lịch chạy, alarm, baseline) |
 
 ## 1. Stack, state, cấu hình chung
 
@@ -126,7 +127,7 @@ Nguồn: [`infra/app/function.tf`](../../../infra/app/function.tf), [`main.tf`](
 | Biến | Giá trị | Đặt ở |
 | --- | --- | --- |
 | `MODEL_URI` | `s3://<bucket>/models/geolife_home_office/v=<latest_model_version>/model` | Terraform; `latest_model_version` do `make aws-promote` ghi |
-| `POINTS_URI` | `s3://<bucket>/data/serving/v_<data_version>` (`data_version = 1`) | Terraform |
+| `POINTS_URI` | `s3://<bucket>/data/serving/v_<data_version>` (`data_version = 2`) | Terraform |
 | `JOBS_TABLE`, `JOBS_QUEUE_URL` | `geolife-jobs`, URL của hàng đợi `geolife-jobs` | Terraform (`async.tf`). Thiếu một trong hai thì endpoint job trả `503 jobs_unavailable` (vd. `make api` ở local) |
 | `JOB_TTL_DAYS` | `job_ttl_days = 7` | Terraform |
 | `INIT_BUDGET_S` | Không đặt, mặc định 8,5 giây (`geolife_api.config.Settings`) | Code |
@@ -245,7 +246,7 @@ Nguồn: [`infra/app/async.tf`](../../../infra/app/async.tf); thiết kế ở [
 | `data.terraform_remote_state.foundation` | State `foundation/terraform.tfstate` trong bucket `geolife-<account_id>-tfstate` |
 | `data.aws_ecr_image.api` | Image mới nhất (`most_recent`) của repo `geolife-api` |
 | `local.model_prefix` | `models/geolife_home_office` (`model_name`) |
-| `local.points_uri` | `s3://<bucket>/data/serving/v_1` |
+| `local.points_uri` | `s3://<bucket>/data/serving/v_<data_version>` (hiện là `v_2`) |
 | `local.live_version`, `local.challenger_version`, `local.canary` | Version của hai alias và có chia traffic hay không (mục 6) |
 
 ## 10. Biến của `app` và file tfvars
@@ -258,7 +259,7 @@ Nguồn: [`infra/app/async.tf`](../../../infra/app/async.tf); thiết kế ở [
 | `canary_weight` | 20; phải trong `[0, 100)` | `canary.auto.tfvars` | Sửa tay rồi `make aws-deploy` |
 | `paused` | `false` | `pause.auto.tfvars` (không commit) | `make aws-pause` / `aws-resume` |
 | `model_name` | `geolife_home_office` | | |
-| `data_version` | 1 | | |
+| `data_version` | 2 (`v_1` + user mô phỏng drift) | | |
 | `api_memory` | 2 048 | | |
 | `api_timeout` | 29 | | |
 | `api_reserved_concurrency` | 30 | | |
@@ -273,6 +274,10 @@ Nguồn: [`infra/app/async.tf`](../../../infra/app/async.tf); thiết kế ở [
 | `alarm_latency_p95_ms` | 10 000 | | |
 | `alarm_5xx_rate_pct` | 1 | | |
 | `alarm_job_age_s` | 600 | | |
+| `drift_enabled` | `true` | | Đặt `false` để tắt lịch chạy job drift |
+| `drift_rate_minutes`, `drift_window_minutes`, `drift_lag_s` | 1, 5, 60 | | Cửa sổ đặt cho traffic replay ([`drift.md`](drift.md) mục 5) |
+| `drift_psi_threshold` | 0,2 | | |
+| `drift_memory` | 512 | | |
 
 Terraform tự nạp mọi file `*.auto.tfvars(.json)` trong thư mục stack. `models.auto.tfvars.json` và `canary.auto.tfvars` được commit, nên `git log` của hai file này là lịch sử deploy:
 
@@ -301,12 +306,13 @@ Terraform tự nạp mọi file `*.auto.tfvars(.json)` trong thư mục stack. `
 | `worker_function_name`, `jobs_table` | | |
 | `jobs_queue_url`, `jobs_dlq_url` | URL của hàng đợi và DLQ | `make aws-dlq` |
 | `jobs_mapping_uuid` | UUID của event source mapping | `make aws-pause` / `aws-resume` |
+| `drift_function_name` | Tên function của job drift | `make aws-drift`, `drift.ipynb` |
 
 ## 12. Ai gọi ai, bằng quyền gì
 
 ```mermaid
 flowchart LR
-  client(["Client"]) -->|"HTTPS, không xác thực<br/>throttling 10/s"| apigw{{"HTTP API"}}
+  client(["Client"]) -->|"HTTPS, không xác thực<br/>throttling 30/s"| apigw{{"HTTP API"}}
   apigw -->|"Invoke alias live<br/>(resource-based policy apigw-invoke-live)"| fn["geolife-api:live"]
   dev(["Máy dev"]) -->|"SigV4, lambda:InvokeFunctionUrl<br/>(quyền IAM của user dev)"| url["Function URL"] --> chal["geolife-api:challenger"]
   fn & chal -->|"execution role geolife-api<br/>GetObject / ListBucket"| s3[("S3 data/serving · models")]
@@ -315,6 +321,8 @@ flowchart LR
   jobs -->|"event source mapping<br/>(quyền SQS của role geolife-worker)"| wk["geolife-worker"]
   wk -->|"execution role geolife-worker<br/>GetItem / UpdateItem · GetObject · PutLogEvents"| jobs & s3 & logs
   dev -->|"Terraform, aws CLI, publish<br/>(credential của user dev)"| aws["S3 · ECR · Lambda · API Gateway"]
+  sched{{"EventBridge Scheduler"}} -->|"role geolife-drift-scheduler<br/>lambda:InvokeFunction"| drift["geolife-drift"]
+  drift -->|"execution role geolife-drift<br/>FilterLogEvents (log của api, worker) · GetObject (baseline)"| logs & s3
 ```
 
 Không có access key nào trong image hay biến môi trường: function dùng credential tạm của execution role do Lambda cấp.
@@ -327,6 +335,7 @@ Không có access key nào trong image hay biến môi trường: function dùng
 | `make aws-build` | Build `docker/api.Dockerfile` cho `linux/arm64`, không provenance / SBOM (Lambda chỉ nhận image một nền tảng), tag `geolife-api:<git-sha>` |
 | `make aws-push` | Build rồi push lên ECR; từ chối khi còn thay đổi chưa commit (tag phải đúng với code) |
 | `make aws-export-points` | Dựng `data/serving/v_1/` từ `data/preprocess/v_1/` nếu chưa có, upload, ghi manifest sau cùng; đã có thì không ghi gì |
+| `make aws-export-drift-points` | Như trên cho `data/serving/v_2/` (`geolife_api.drift_scenarios`: `v_1` + user mô phỏng drift) |
 | `make aws-publish-model V=<n>` | Sao registry version n sang S3 kèm manifest |
 | `make aws-promote [ARGS=--champion-only\|--auto-approve]` | Đọc `@champion` / `@challenger`, phát hành lên S3 nếu thiếu, chọn hoặc đóng Lambda version, ghi `models.auto.tfvars.json`, apply ([`deployment.md`](deployment.md)) |
 | `make aws-deploy` | `terraform apply` stack `app` theo tfvars hiện có |
@@ -341,6 +350,8 @@ Không có access key nào trong image hay biến môi trường: function dùng
 | `make aws-resume` | Ngược lại: `paused = false`, reserved concurrency của API về `api_reserved_concurrency`, worker bỏ reserved concurrency, bật event source mapping |
 | `make aws-dashboard` | In link dashboard `geolife` trên console CloudWatch |
 | `make aws-alarms` | Trạng thái các alarm `geolife-*` |
+| `make aws-drift-baseline V=<n> START=... END=...` | Dựng baseline drift của registry version n từ log dự đoán trong [START, END), ghi một lần lên `monitoring/baseline/model_v=<n>/` |
+| `make aws-drift [START=... END=...]` | Gọi function drift ngay (cửa sổ gần nhất, hoặc khoảng đã cho), in PSI theo model version; lần gọi này cũng phát metric `DriftPSI` |
 | `make tf-init / tf-plan / tf-apply / tf-output S=<stack>` | Terraform cho một stack; `tf-init` truyền tên bucket state (trừ `bootstrap`) |
 
 ## 14. `app`: cảnh báo và dashboard
@@ -360,3 +371,17 @@ Nguồn: [`observability.tf`](../../../infra/app/observability.tf). Cách đọc
 | Dashboard `geolife` | 4 hàng: traffic và latency; lỗi, concurrency, hàng đợi; số điểm, abstain, confidence theo `ModelVersion`; drift và trạng thái alarm | Metric của app dùng `SEARCH` theo dimension nên model version mới tự hiện |
 
 Metric của app (namespace `Geolife`) không có tài nguyên Terraform: function ghi dòng log theo Embedded Metric Format, CloudWatch tự tạo metric ([`src/geolife_api/monitoring.py`](../../../src/geolife_api/monitoring.py)).
+
+## 15. `app`: job drift
+
+Nguồn: [`drift.tf`](../../../infra/app/drift.tf). Cách tính và số đo: [`drift.md`](drift.md).
+
+| Tài nguyên | Giá trị | Ghi chú |
+| --- | --- | --- |
+| Function `geolife-drift` | Cùng image với API, handler `geolife_api.drift.handler`; `drift_memory` (512 MB), timeout 120 giây; log group 30 ngày | Biến môi trường: `DRIFT_LOG_GROUPS` (log group của api, worker), `DRIFT_BASELINE_URI`, `DRIFT_WINDOW_S`, `DRIFT_LAG_S` |
+| Execution role `geolife-drift` | `logs:FilterLogEvents` trên hai log group; `s3:GetObject` trên `monitoring/baseline/*`; `s3:ListBucket` giới hạn prefix đó | ListBucket để version chưa có baseline nhận 404 thay vì 403 |
+| Lần gọi bất đồng bộ | `maximum_retry_attempts = 0` | Lần chạy sau tính lại cửa sổ gần nhất |
+| Schedule `geolife-drift` | `rate(drift_rate_minutes minutes)`, input `{}`; `ENABLED` theo `drift_enabled`; không thử lại | Role `geolife-drift-scheduler` chỉ có `lambda:InvokeFunction` trên function này |
+| Alarm `geolife-drift-psi` | `Geolife` `DriftPSI` (không dimension) Maximum > `drift_psi_threshold` (0,2), 1 chu kỳ `drift_rate_minutes`; `notBreaching`; gửi SNS khi ALARM và OK | |
+| Alarm `geolife-drift-errors` | `AWS/Lambda` `Errors` > 0 trong 60 giây | Cùng khối `errors` với api, worker |
+| Baseline | `s3://<bucket>/monitoring/baseline/model_v=<n>/baseline.json` | Không do Terraform tạo; `make aws-drift-baseline` ghi một lần |
