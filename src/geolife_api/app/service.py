@@ -9,7 +9,7 @@ import pandas as pd
 
 from .errors import ApiError
 from .model import LoadedModel
-from .monitoring import Monitor, Timer, input_summary
+from ..monitoring.prediction_log import Monitor, Timer, input_summary
 
 log = logging.getLogger(__name__)
 
@@ -73,7 +73,7 @@ def check_request(store: PointStore, user_id: int, start: str | None = None,
 
 def predict_user(store: PointStore, model: LoadedModel, user_id: int, start: str | None = None,
                  end: str | None = None, *, monitor: Monitor | None = None, source: str = "sync") -> dict:
-    """Dự đoán home / office của một user. Có `monitor`: ghi dòng log dự đoán khi thành công (`geolife_api.monitoring`)."""
+    """Dự đoán home / office của một user. Có `monitor`: ghi dòng log dự đoán khi thành công (`geolife_api.monitoring.prediction_log`)."""
     timer = Timer()
     start, end = check_request(store, user_id, start, end)
     timer.lap("check")

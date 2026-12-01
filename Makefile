@@ -6,16 +6,16 @@ env:            ## tạo .env lần đầu
 	@test -f .env || cp .env.example .env
 
 serving-points: ## dựng điểm theo user cho API (data/serving/v_1/) từ data/preprocess/v_1/
-	uv run python -m geolife_api.export_points build --version 1
+	uv run python -m geolife_ops.export_points build --version 1
 
-drift-points: serving-points  ## dựng data/serving/v_2/ = v_1 + user mô phỏng drift (geolife_api.drift_scenarios)
-	uv run python -m geolife_api.drift_scenarios build
+drift-points: serving-points  ## dựng data/serving/v_2/ = v_1 + user mô phỏng drift (geolife_ops.drift_scenarios)
+	uv run python -m geolife_ops.drift_scenarios build
 
 # Mặc định đọc bản dựng ở local; đọc từ S3: make api POINTS_URI=s3://geolife-<account_id>-artifacts/data/serving/v_1
 POINTS_URI ?= $(CURDIR)/data/serving/v_1
 
 api: env        ## chạy API ở local (http://localhost:8000); MODEL_URI và Databricks đọc từ .env
-	POINTS_URI=$(POINTS_URI) uv run --env-file .env uvicorn --factory geolife_api.main:create_app --port 8000
+	POINTS_URI=$(POINTS_URI) uv run --env-file .env uvicorn --factory geolife_api.app.main:create_app --port 8000
 
 test:           ## test nhanh
 	uv run pytest -m "not slow and not integration"
@@ -54,10 +54,10 @@ aws-push: aws-build  ## push image lên ECR; từ chối khi còn thay đổi ch
 	docker push $(ECR_REPO):$(GIT_SHA)
 
 aws-export-points: serving-points  ## upload data/serving/v_1/ lên S3, manifest ghi sau cùng; đã có thì không ghi gì
-	uv run python -m geolife_api.export_points upload --version 1
+	uv run python -m geolife_ops.export_points upload --version 1
 
 aws-export-drift-points: drift-points  ## upload data/serving/v_2/ lên S3, như aws-export-points
-	uv run python -m geolife_api.export_points upload --version 2
+	uv run python -m geolife_ops.export_points upload --version 2
 
 aws-publish-model:  ## sao một version từ registry sang S3 kèm manifest: make aws-publish-model V=4
 	@test -n "$(V)" || { echo "thiếu V, vd. make aws-publish-model V=4"; exit 1; }
@@ -131,7 +131,7 @@ aws-alarms:     ## trạng thái các alarm của dự án
 
 aws-drift-baseline:  ## baseline drift của registry version V từ log dự đoán trong [START, END): make aws-drift-baseline V=1 START=2026-12-01T03:00:00Z END=...
 	@test -n "$(V)" -a -n "$(START)" -a -n "$(END)" || { echo "thiếu V, START hoặc END"; exit 1; }
-	uv run python -m geolife_api.drift baseline --model-version $(V) --start $(START) --end $(END)
+	uv run python -m geolife_ops.drift_baseline --model-version $(V) --start $(START) --end $(END)
 
 # Không có START / END: cửa sổ gần nhất, như lần chạy theo lịch.
 aws-drift:      ## chạy job drift ngay, in PSI theo model version: make aws-drift [START=... END=...]

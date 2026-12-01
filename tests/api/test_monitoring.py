@@ -8,11 +8,11 @@ import numpy as np
 import pytest
 from awslambdaric.lambda_runtime_log_utils import JsonFormatter
 
-from geolife_api import monitoring
+from geolife_api.monitoring import prediction_log as monitoring
 from geolife_api.lambda_handlers import make_handler, make_worker_handler
-from geolife_api.main import State, create_app
-from geolife_api.model import synthetic_points
-from geolife_api.monitoring import Monitor, input_summary, registry_version
+from geolife_api.app.main import State, create_app
+from geolife_api.app.model import synthetic_points
+from geolife_api.monitoring.prediction_log import Monitor, input_summary, registry_version
 
 from .test_jobs import RESULT, api, aws, drain, worker  # noqa: F401  (aws là fixture)
 from .test_lambda_handler import call
@@ -27,7 +27,7 @@ class Context:
 
 @pytest.fixture
 def records(caplog):
-    caplog.set_level(logging.INFO, logger="geolife_api.monitoring")
+    caplog.set_level(logging.INFO, logger="geolife_api.monitoring.prediction_log")
 
     def get():
         return [r for r in caplog.records if getattr(r, "event", None) == "prediction"]

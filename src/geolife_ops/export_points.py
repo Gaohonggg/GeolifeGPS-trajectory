@@ -1,9 +1,9 @@
 """Dựng điểm GPS theo user cho API (`data/serving/v_<n>/`) từ preprocess v_<n>, rồi upload lên S3.
 
-    uv run python -m geolife_api.export_points build --version 1
-    uv run python -m geolife_api.export_points upload --version 1 [--bucket geolife-<account_id>-artifacts]
+    uv run python -m geolife_ops.export_points build --version 1
+    uv run python -m geolife_ops.export_points upload --version 1 [--bucket geolife-<account_id>-artifacts]
 
-Bố cục giống nhau ở local và trên S3 (`s3://<bucket>/data/serving/v_<n>/`), định nghĩa trong `geolife_api.points`:
+Bố cục giống nhau ở local và trên S3 (`s3://<bucket>/data/serving/v_<n>/`), định nghĩa trong `geolife_api.app.points`:
 
     points/user=<id>.parquet   cột theo POINT_COLS, thứ tự (ts_utc) như points.parquet; zstd; row group 131 072 dòng
     manifest.json              nguồn (đường dẫn + SHA-256), định dạng, mỗi user: số điểm, first_ts, last_ts, SHA-256
@@ -15,7 +15,7 @@ Ghi một lần như bản phát hành model (`geolife.publish`): `manifest.json
 hoàn chỉnh. Chạy lại `build` khi đã có manifest thì so nguồn và định dạng; `upload` khi S3 đã có manifest thì so
 checksum từng file. Khớp thì không ghi gì, lệch thì dừng với lỗi (dữ liệu khác thì dùng data version mới).
 
-Chạy ở máy local, nơi có dữ liệu preprocess; API không import module này.
+Chạy ở máy dev, nơi có dữ liệu preprocess.
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ import pyarrow.parquet as pq
 from geolife.paths import preprocess_dir, serving_dir
 from geolife.publish import default_bucket, put_file, put_manifest_once, read_manifest, sha256
 
-from .points import MANIFEST, user_file
+from geolife_api.app.points import MANIFEST, user_file
 
 # input của model (geolife.models.base.POINT_COLS); tz là chuỗi vì signature của model không nhận category
 SCHEMA = pa.schema([("user", pa.int16()), ("ts_utc", pa.timestamp("us")), ("ts_local", pa.timestamp("us")),

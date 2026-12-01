@@ -5,9 +5,9 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from geolife_api.main import State, create_app
-from geolife_api.model import LoadedModel
-from geolife_api.schemas import ModelInfo
+from geolife_api.app.main import State, create_app
+from geolife_api.app.model import LoadedModel
+from geolife_api.app.schemas import ModelInfo
 
 PLACE = {"lat": 40.0, "lon": 116.3, "hours": 10.0, "days": 3, "confidence": 0.9, "regularity": 0.5, "margin": 1.0}
 

@@ -16,11 +16,11 @@ import yaml
 from fastapi import APIRouter, FastAPI, Path, Query, Request
 from fastapi.responses import JSONResponse
 
-from . import jobs as jobs_lib
+from ..jobs import store as jobs_lib
 from . import model as model_lib
 from .config import Settings
 from .errors import ApiError, add_handlers
-from .monitoring import Monitor
+from ..monitoring.prediction_log import Monitor
 from .points import S3PointStore
 from .schemas import Health, UserPrediction
 from .service import PointStore, check_request, predict_user
@@ -138,7 +138,7 @@ def create_app(store: PointStore | None = None, settings: Settings | None = None
 
     - Có `state`: gắn ngay vào app, không cần lifespan (Mangum chạy với `lifespan="off"`).
     - Không có `state`: lifespan dựng nguồn điểm (`store`, mặc định theo `POINTS_URI`) và nạp model ở thread nền.
-      Chạy ở local: `uvicorn --factory geolife_api.main:create_app` (`make api`).
+      Chạy ở local: `uvicorn --factory geolife_api.app.main:create_app` (`make api`).
     """
 
     @asynccontextmanager

@@ -1,6 +1,6 @@
 """Nguồn điểm GPS của API: bản dựng `data/serving/v_<n>/` trên S3 hoặc ở thư mục local.
 
-Bố cục (do `geolife_api.export_points` dựng):
+Bố cục (do `geolife_ops.export_points` dựng):
 
     points/user=<id>.parquet   điểm của một user, sort theo ts_utc, row group có thống kê min / max của ts_utc
     manifest.json              mô tả bản dựng; có file này thì bản dựng mới hoàn chỉnh

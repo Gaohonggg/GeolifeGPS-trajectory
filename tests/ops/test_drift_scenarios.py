@@ -1,4 +1,4 @@
-"""Bản dữ liệu v_2 cho thử nghiệm drift: user gốc giữ nguyên, user mô phỏng đúng phép biến đổi, dựng lại không ghi gì."""
+"""Dữ liệu v_2 cho thử nghiệm drift: user gốc giữ nguyên, user mô phỏng đúng phép biến đổi, dựng lại không ghi gì."""
 from __future__ import annotations
 
 import json
@@ -8,12 +8,12 @@ import pyarrow.parquet as pq
 import pytest
 
 from geolife.geo import haversine
-from geolife_api import drift_scenarios as ds
-from geolife_api.export_points import ExportError, build, upload, user_file
-from geolife_api.points import S3PointStore
+from geolife_api.app.points import S3PointStore
+from geolife_ops import drift_scenarios as ds
+from geolife_ops.export_points import ExportError, build, upload, user_file
 
 from .test_export_points import write_source
-from .test_publish import FakeS3
+from ..test_publish import FakeS3
 
 
 @pytest.fixture

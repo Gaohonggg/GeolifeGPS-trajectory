@@ -158,7 +158,8 @@ def log_events(group: str, start_ms: int, end_ms: int, pattern: str = "") -> lis
 
 
 def prediction_lines(start_ms: int, end_ms: int, functions=("api", "worker")) -> pd.DataFrame:
-    """Dòng log `event = "prediction"` (geolife_api.monitoring) của các function trong khoảng thời gian."""
+    """Dòng log `event = "prediction"` (`geolife_api.monitoring.prediction_log`) của các function trong khoảng
+    thời gian."""
     rows = []
     for f in functions:
         rows += log_events(LOG_GROUPS[f], start_ms, end_ms, '{ $.event = "prediction" }')

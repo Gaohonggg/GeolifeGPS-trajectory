@@ -18,11 +18,11 @@ Pha init của function on-demand có trần 10 giây; quá trần thì Lambda b
   request sau chờ lần nạp mới.
 
 Response đầu tiên của mỗi environment có header `X-Cold-Start: 1` để phía client tách request có cold start khi đo.
-Mỗi lần gọi, handler đặt `monitoring.invocation` (Lambda version đang chạy, có phải lần gọi đầu của environment) để
-dòng log dự đoán ghi kèm (`geolife_api.monitoring`).
+Mỗi lần gọi, handler đặt `prediction_log.invocation` (Lambda version đang chạy, có phải lần gọi đầu của environment) để
+dòng log dự đoán ghi kèm (`geolife_api.monitoring.prediction_log`).
 
 Function worker dùng cùng image với `image_config.command = geolife_api.lambda_handlers.worker`. Event source mapping
-của Lambda đọc hàng đợi SQS và gọi `worker` với các record (`geolife_api.worker`). Pha init nạp model theo cùng cách;
+của Lambda đọc hàng đợi SQS và gọi `worker` với các record (`geolife_api.jobs.worker`). Pha init nạp model theo cùng cách;
 job đầu tiên chờ model nếu pha init hết hạn trước khi nạp xong.
 """
 from __future__ import annotations
@@ -39,11 +39,11 @@ from collections.abc import Callable
 from fastapi import FastAPI
 from mangum import Mangum
 
-from . import model as model_lib
-from . import monitoring
-from .config import Settings
-from .main import State, create_app
-from .worker import Worker, WorkerConfig
+from .app import model as model_lib
+from .app.config import Settings
+from .app.main import State, create_app
+from .jobs.worker import Worker, WorkerConfig
+from .monitoring import prediction_log
 
 log = logging.getLogger(__name__)
 
@@ -140,7 +140,7 @@ def make_worker_handler(worker: Worker) -> Handler:
 
 def _set_invocation(context, first: bool) -> None:
     # function_version là số Lambda version thực sự chạy (alias đã được Lambda đổi thành version)
-    monitoring.invocation.set({"lambdaVersion": getattr(context, "function_version", None), "coldStart": first})
+    prediction_log.invocation.set({"lambdaVersion": getattr(context, "function_version", None), "coldStart": first})
 
 
 def _init(name: str) -> Handler:

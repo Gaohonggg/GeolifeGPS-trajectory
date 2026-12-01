@@ -11,12 +11,12 @@ from fastapi.testclient import TestClient
 
 from geolife import io as gio
 from geolife.paths import preprocess_dir, serving_dir
-from geolife_api import export_points as ep
-from geolife_api.main import State, create_app
-from geolife_api.points import S3PointStore
-from geolife_api.service import DataUnavailable
+from geolife_api.app.main import State, create_app
+from geolife_api.app.points import S3PointStore
+from geolife_api.app.service import DataUnavailable
+from geolife_ops import export_points as ep
 
-from ..test_export_points import write_source
+from ..ops.test_export_points import write_source
 from .test_routes import FakeModel
 
 N = 20_000

@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from botocore.exceptions import ClientError
 
-from geolife_api import drift
+from geolife_api.monitoring import drift
 
 from .test_monitoring import as_lambda_json
 
@@ -89,7 +89,7 @@ def test_no_baseline():
 
 @pytest.fixture
 def drift_records(caplog):
-    caplog.set_level(logging.INFO, logger="geolife_api.drift")
+    caplog.set_level(logging.INFO, logger="geolife_api.monitoring.drift")
     return lambda: [r for r in caplog.records if getattr(r, "event", None) == "drift"]
 
 

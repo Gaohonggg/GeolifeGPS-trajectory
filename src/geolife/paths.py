@@ -14,7 +14,7 @@ def preprocess_dir(version: int) -> Path:
 
 
 def serving_dir(version: int) -> Path:
-    """Điểm GPS theo user cho API: data/serving/v_<version>/ (geolife_api.export_points, geolife_api.drift_scenarios)."""
+    """Điểm GPS theo user cho API: data/serving/v_<version>/ (dựng bởi geolife_ops)."""
     return DATA / "serving" / f"v_{version}"
 
 

@@ -1,7 +1,7 @@
 """Phát hiện drift: so phân bố input / output của các dự đoán gần đây với baseline của đúng model version.
 
-Nguồn là dòng log `event = "prediction"` (`geolife_api.monitoring`) của function api và worker. Mỗi trường trong
-`FIELDS` được so bằng PSI (population stability index) trên các bin của baseline:
+Nguồn là dòng log `event = "prediction"` (`geolife_api.monitoring.prediction_log`) của function api và worker.
+Mỗi trường trong `FIELDS` được so bằng PSI (population stability index) trên các bin của baseline:
 
     PSI = Σ_i (a_i − b_i) · ln(a_i / b_i)
 
@@ -19,22 +19,19 @@ Số mẫu tối thiểu. Hai mẫu lấy từ cùng một phân bố vẫn cho 
 sổ, kỳ vọng của PSI khi phân bố không đổi xấp xỉ (k − 1)(1/n_b + 1/n_a). Một trường chỉ được so khi kỳ vọng này
 không quá `NOISE_PSI` (một phần tư ngưỡng alarm 0,2), để PSI vượt ngưỡng là do phân bố đổi chứ không do thiếu mẫu.
 
-Hai cách chạy:
+Function `geolife-drift` (`handler`), EventBridge Scheduler gọi định kỳ. Mỗi lần đọc log của cửa sổ
+[now − lag − window, now − lag); `lag` chờ log tới CloudWatch Logs. Event có `start` / `end` (ISO 8601) thì dùng khoảng
+đó. Mỗi model version có log trong cửa sổ cho một dòng log `event = "drift"`; dòng có ít nhất một trường được so là
+document EMF với metric `DriftPSI` (PSI lớn nhất trong các trường) theo `ModelVersion` và không dimension. Alarm đọc
+bản không dimension: PSI lớn nhất trên mọi version.
 
-- Function `geolife-drift` (`handler`), EventBridge Scheduler gọi định kỳ. Mỗi lần đọc log của cửa sổ
-  [now − lag − window, now − lag); `lag` chờ log tới CloudWatch Logs. Event có `start` / `end` (ISO 8601) thì dùng
-  khoảng đó. Mỗi model version có log trong cửa sổ cho một dòng log `event = "drift"`; dòng có ít nhất một trường
-  được so là document EMF với metric `DriftPSI` (PSI lớn nhất trong các trường) theo `ModelVersion` và không
-  dimension. Alarm đọc bản không dimension: PSI lớn nhất trên mọi version.
-- Ở máy dev, dựng baseline từ log của một khoảng thời gian:
-
-      uv run python -m geolife_api.drift baseline --model-version 1 --start 2026-12-01T03:00:00Z --end ...
+Baseline được dựng ở máy dev bằng `geolife_ops.drift_baseline`, dùng các hàm `read_predictions`, `build_baseline`,
+`write_baseline` của module này để định dạng baseline chỉ được định nghĩa một chỗ.
 
 Module không import app hay model: pha init của function drift không nạp thư viện của model.
 """
 from __future__ import annotations
 
-import argparse
 import json
 import logging
 import math
@@ -45,7 +42,7 @@ from datetime import UTC, datetime
 
 import numpy as np
 
-from .monitoring import NAMESPACE
+from .prediction_log import NAMESPACE
 
 log = logging.getLogger(__name__)
 
@@ -279,42 +276,6 @@ def handler(event: dict, context) -> dict:
 
         logging.getLogger().setLevel(logging.INFO)
         _job = Job(boto3.client("logs"), boto3.client("s3"), os.environ["DRIFT_LOG_GROUPS"].split(","),
-                   os.environ["DRIFT_BASELINE_URI"], float(os.environ.get("DRIFT_WINDOW_S", 1800)),
+                   os.environ["DRIFT_BASELINE_URI"], float(os.environ.get("DRIFT_WINDOW_S", 300)),
                    float(os.environ.get("DRIFT_LAG_S", 60)))
     return _job.run(event or {}, int(time.time() * 1000))
-
-
-# ---- dựng baseline ở máy dev ----
-
-def main(argv=None):
-    ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["baseline"])
-    ap.add_argument("--model-version", required=True, help="registry version")
-    ap.add_argument("--start", required=True, help="ISO 8601 có múi giờ, vd. 2026-12-01T03:00:00Z")
-    ap.add_argument("--end", required=True)
-    ap.add_argument("--log-groups", nargs="+", default=["/aws/lambda/geolife-api", "/aws/lambda/geolife-worker"])
-    ap.add_argument("--bucket", help="mặc định geolife-<account_id>-artifacts")
-    a = ap.parse_args(argv)
-
-    import boto3
-
-    from geolife.publish import default_bucket   # chỉ có ở máy dev, không có trong image
-
-    session = boto3.Session()
-    start, end = parse_ms(a.start), parse_ms(a.end)
-    rows = by_version(read_predictions(session.client("logs"), a.log_groups, start, end)).get(a.model_version, [])
-    if not rows:
-        raise SystemExit(f"không có dòng log dự đoán của v{a.model_version} trong [{a.start}, {a.end})")
-    baseline = build_baseline(rows, a.model_version, {"log_groups": a.log_groups, "start": iso(start),
-                                                      "end": iso(end)})
-    uri = f"s3://{a.bucket or default_bucket(session)}/monitoring/baseline"
-    for f, spec in baseline["fields"].items():
-        n = sum(spec["counts"])
-        print(f"{f:18s} n = {n:5d}, {len(spec['counts'])} bin, cửa sổ cần ≥ {min_samples(len(spec['counts']), n)}")
-    if not write_baseline(session.client("s3"), uri, baseline):
-        raise SystemExit(f"{uri}/model_v={a.model_version}/ đã có baseline; baseline ghi một lần")
-    print(f"{uri}/model_v={a.model_version}/{BASELINE_FILE}: {baseline['n']} dự đoán")
-
-
-if __name__ == "__main__":
-    main()

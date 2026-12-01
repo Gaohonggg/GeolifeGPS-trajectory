@@ -1,6 +1,6 @@
 # Cảnh báo và dashboard. Nguồn metric:
 # - Có sẵn: API Gateway (AWS/ApiGateway), Lambda (AWS/Lambda), SQS (AWS/SQS).
-# - Do app phát qua dòng log dự đoán theo EMF (src/geolife_api/monitoring.py): namespace Geolife, dimension
+# - Do app phát qua dòng log dự đoán theo EMF (src/geolife_api/monitoring/prediction_log.py): namespace Geolife, dimension
 #   Function (api / worker) và ModelVersion (registry version).
 # - Do job drift phát (drift.tf): DriftPSI theo ModelVersion.
 # Mỗi alarm gửi email qua SNS cả khi chuyển sang ALARM lẫn khi trở lại OK.

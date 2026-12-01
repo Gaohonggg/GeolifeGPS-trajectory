@@ -7,10 +7,10 @@ import pandas as pd
 import pyarrow.parquet as pq
 import pytest
 
-from geolife_api import export_points as ep
-from geolife_api.export_points import ExportError, build, upload, user_file
+from geolife_ops import export_points as ep
+from geolife_ops.export_points import ExportError, build, upload, user_file
 
-from .test_publish import FakeS3
+from ..test_publish import FakeS3
 
 BUCKET = "bucket"
 

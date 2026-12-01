@@ -1,7 +1,7 @@
 """Job dự đoán bất đồng bộ: trạng thái job trong DynamoDB, hàng đợi SQS.
 
 API nhận job (`POST /v1/users/{id}/prediction-jobs`): ghi job `queued` vào bảng rồi gửi message `{"job_id"}` lên
-hàng đợi. Worker (`geolife_api.worker`) nhận message, chạy model, ghi kết quả vào bảng. Client đọc job bằng
+hàng đợi. Worker (`geolife_api.jobs.worker`) nhận message, chạy model, ghi kết quả vào bảng. Client đọc job bằng
 `GET /v1/jobs/{id}`.
 
 Trạng thái và điều kiện ghi:

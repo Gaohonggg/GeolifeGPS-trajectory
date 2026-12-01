@@ -9,7 +9,7 @@ import pytest
 
 from geolife_api import lambda_handlers
 from geolife_api.lambda_handlers import make_handler
-from geolife_api.main import State, create_app
+from geolife_api.app.main import State, create_app
 
 from .test_routes import PLACE, FakeModel, FakeStore, points
 

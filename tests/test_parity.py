@@ -11,7 +11,7 @@ import pytest
 from geolife import io
 from geolife.models import load_model
 from geolife.paths import preprocess_dir, serving_dir
-from geolife_api.points import S3PointStore
+from geolife_api.app.points import S3PointStore
 
 from .conftest import MODEL_VERSIONS, expected_predictions
 

@@ -1,6 +1,6 @@
 # Job dự đoán bất đồng bộ: bảng job (DynamoDB), hàng đợi + DLQ (SQS), function worker và event source mapping.
 # Function API ghi job và gửi message (function.tf); worker nhận message, chạy model, ghi kết quả
-# (src/geolife_api/jobs.py, src/geolife_api/worker.py). Khi không có job, chỉ còn các lần long polling rỗng của event
+# (src/geolife_api/jobs/store.py, src/geolife_api/jobs/worker.py). Khi không có job, chỉ còn các lần long polling rỗng của event
 # source mapping tính tiền theo request SQS; worker và DynamoDB không chạy.
 
 # Trạng thái job theo khoá job_id. On-demand: tính tiền theo lần đọc / ghi, không có công suất đặt trước.

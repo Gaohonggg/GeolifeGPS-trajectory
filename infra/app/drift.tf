@@ -1,6 +1,7 @@
 # Job drift: function geolife-drift đọc log dự đoán của cửa sổ gần nhất, so với baseline của từng model version và
-# phát metric DriftPSI (src/geolife_api/drift.py). EventBridge Scheduler gọi function mỗi drift_rate_minutes phút;
-# alarm khi PSI lớn nhất vượt drift_psi_threshold. Baseline do máy dev ghi vào monitoring/baseline/ (make aws-drift-baseline).
+# phát metric DriftPSI (src/geolife_api/monitoring/drift.py). EventBridge Scheduler gọi function mỗi
+# drift_rate_minutes phút; alarm khi PSI lớn nhất vượt drift_psi_threshold. Baseline do máy dev ghi vào
+# monitoring/baseline/ (make aws-drift-baseline).
 
 locals {
   baseline_prefix = "monitoring/baseline"
@@ -56,7 +57,7 @@ resource "aws_cloudwatch_log_group" "drift" {
   retention_in_days = var.api_log_retention_days
 }
 
-# Cùng image với API, handler geolife_api.drift.handler; không nạp model nên RAM nhỏ.
+# Cùng image với API, handler geolife_api.monitoring.drift.handler; không nạp model nên RAM nhỏ.
 resource "aws_lambda_function" "drift" {
   function_name = "${local.name}-drift"
   role          = aws_iam_role.drift.arn
@@ -68,7 +69,7 @@ resource "aws_lambda_function" "drift" {
 
   image_config {
     entry_point = ["python", "-m", "awslambdaric"]
-    command     = ["geolife_api.drift.handler"]
+    command     = ["geolife_api.monitoring.drift.handler"]
   }
 
   environment {

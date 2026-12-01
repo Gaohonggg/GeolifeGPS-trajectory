@@ -9,12 +9,12 @@ import pytest
 from fastapi.testclient import TestClient
 from moto import mock_aws
 
-from geolife_api import jobs as jobs_lib
+from geolife_api.jobs import store as jobs_lib
 from geolife_api import lambda_handlers
-from geolife_api.jobs import DynamoJobStore, SqsJobQueue
-from geolife_api.main import State, create_app
-from geolife_api.service import DataUnavailable
-from geolife_api.worker import Worker, WorkerConfig
+from geolife_api.jobs.store import DynamoJobStore, SqsJobQueue
+from geolife_api.app.main import State, create_app
+from geolife_api.app.service import DataUnavailable
+from geolife_api.jobs.worker import Worker, WorkerConfig
 
 from .test_lambda_handler import fake_loads, lambda_env  # noqa: F401  (fixture)
 from .test_routes import PLACE, FakeModel, FakeStore, points

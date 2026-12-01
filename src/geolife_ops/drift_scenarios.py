@@ -1,7 +1,7 @@
 """Dựng bản dữ liệu điểm v_2 để thử phát hiện drift: toàn bộ user của v_1 giữ nguyên, thêm hai nhóm user mô phỏng.
 
-    uv run python -m geolife_api.drift_scenarios build
-    uv run python -m geolife_api.export_points upload --version 2
+    uv run python -m geolife_ops.drift_scenarios build
+    uv run python -m geolife_ops.export_points upload --version 2
 
 Mỗi user `u` của v_1 có thêm hai bản biến đổi, cùng lịch sử đi lại nhưng input đổi theo một kiểu:
 
@@ -13,11 +13,11 @@ Mỗi user `u` của v_1 có thêm hai bản biến đổi, cùng lịch sử đ
 `sensor` đổi phân bố input (số điểm, khoảng lấy mẫu). `shift` giữ nguyên hình học của quỹ đạo nhưng đổi giờ, nên
 đổi tỉ lệ điểm ban đêm và output của model (home chọn theo giờ đêm, office theo giờ hành chính).
 
-Bố cục và định dạng giống `geolife_api.export_points`, nên `export_points upload --version 2` upload được bản dựng
+Bố cục và định dạng giống `geolife_ops.export_points`, nên `export_points upload --version 2` upload được bản dựng
 này. File của user gốc là bản sao byte-by-byte của v_1. Manifest ghi nguồn (SHA-256 của manifest v_1), tham số và
 seed; dựng lại với cùng nguồn và tham số thì không ghi gì.
 
-Chạy ở máy local, nơi có `data/serving/v_1/`; API không import module này.
+Chạy ở máy dev, nơi có `data/serving/v_1/`.
 """
 from __future__ import annotations
 
@@ -34,9 +34,9 @@ import pyarrow.parquet as pq
 from geolife.geo import EARTH_R
 from geolife.paths import serving_dir
 from geolife.publish import sha256
+from geolife_api.app.points import MANIFEST, user_file
 
 from .export_points import FORMAT, SCHEMA, ExportError, write_user
-from .points import MANIFEST, user_file
 
 SOURCE_VERSION = 1
 DATA_VERSION = 2

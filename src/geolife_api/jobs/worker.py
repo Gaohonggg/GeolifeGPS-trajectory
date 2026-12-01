@@ -6,7 +6,7 @@ sách thì Lambda xoá khỏi hàng đợi. Hàm cần bật `ReportBatchItemFai
 
 Mỗi record:
 
-1. `claim` job (`geolife_api.jobs`). Không claim được (message trùng, job đã xong, job không tồn tại): bỏ qua và xoá
+1. `claim` job (`geolife_api.jobs.store`). Không claim được (message trùng, job đã xong, job không tồn tại): bỏ qua và xoá
    message, model không chạy.
 2. Chạy `predict_user`.
 3. Kết quả:
@@ -31,11 +31,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from . import jobs as jobs_lib
-from .errors import ApiError
-from .model import LoadedModel
-from .monitoring import Monitor
-from .service import PointStore, predict_user
+from . import store as jobs_lib
+from ..app.errors import ApiError
+from ..app.model import LoadedModel
+from ..monitoring.prediction_log import Monitor
+from ..app.service import PointStore, predict_user
 
 log = logging.getLogger(__name__)
 

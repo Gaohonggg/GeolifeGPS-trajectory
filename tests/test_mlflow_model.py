@@ -7,7 +7,7 @@ import pytest
 
 from geolife import register
 from geolife.models import load_model
-from geolife_api.model import load, synthetic_points
+from geolife_api.app.model import load, synthetic_points
 
 NAME = "geolife_home_office"
 URI = f"models:/{NAME}"
