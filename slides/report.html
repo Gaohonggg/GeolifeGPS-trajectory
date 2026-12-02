@@ -1,0 +1,1105 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GeoLife Report</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#e9edf3; --paper:#ffffff; --ink:#172033; --muted:#5b6578; --faint:#8b93a4;
+  --line:#e1e6ee; --soft:#f5f7fa;
+  --blue:#2563eb; --blue-s:#e9f0ff;
+  --teal:#0f8f83; --teal-s:#e3f5f2;
+  --amber:#c56a06; --amber-s:#fff3e0;
+  --violet:#7042d8; --violet-s:#f1ebff;
+  --rose:#d6264f; --rose-s:#ffeaf0;
+  --indigo:#d35400; --indigo-s:#fff0e6;
+  --sec:var(--blue); --sec-s:var(--blue-s);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg);color:var(--ink);font-family:"Be Vietnam Pro",system-ui,sans-serif;overflow:hidden}
+#stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+.slide{position:absolute;width:1280px;height:720px;background:var(--paper);border-radius:16px;
+  box-shadow:0 12px 44px rgba(23,32,51,.12);padding:40px 56px 50px;display:none;flex-direction:column;
+  transform-origin:center center;overflow:hidden}
+.slide.active{display:flex}
+.slide[data-c="eda"]{--sec:var(--teal);--sec-s:var(--teal-s)}
+.slide[data-c="pre"]{--sec:var(--amber);--sec-s:var(--amber-s)}
+.slide[data-c="model"]{--sec:var(--violet);--sec-s:var(--violet-s)}
+.slide[data-c="api"]{--sec:var(--rose);--sec-s:var(--rose-s)}
+.slide[data-c="aws"]{--sec:var(--indigo);--sec-s:var(--indigo-s)}
+.slide::before{content:"";position:absolute;left:0;top:0;bottom:0;width:6px;background:var(--sec)}
+.tag{display:inline-block;align-self:flex-start;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;
+  color:var(--sec);background:var(--sec-s);padding:4px 10px;border-radius:999px;margin-bottom:10px}
+h1{font-size:46px;line-height:1.15;font-weight:800;letter-spacing:-.02em}
+h2{font-size:31px;line-height:1.2;font-weight:800;letter-spacing:-.015em;margin-bottom:6px}
+.sub{font-size:17px;color:var(--muted);margin-bottom:18px}
+.pn{position:absolute;right:28px;bottom:18px;font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
+.src{position:absolute;left:56px;bottom:18px;font-size:11.5px;color:var(--faint)}
+.src code{font-size:11px}
+code,.mono{font-family:"JetBrains Mono",monospace;font-size:.88em;background:var(--soft);padding:1px 5px;border-radius:4px}
+.body{flex:1;display:flex;gap:28px;min-height:0}
+.col{flex:1;display:flex;flex-direction:column;gap:14px;min-width:0}
+.col.w40{flex:0 0 40%}.col.w35{flex:0 0 35%}.col.w45{flex:0 0 45%}.col.w55{flex:0 0 55%}.col.w30{flex:0 0 30%}
+.card{background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.card.hl{background:var(--sec-s);border-color:transparent}
+.card h3{font-size:15px;font-weight:700;margin-bottom:6px;color:var(--ink)}
+.card p,.card li{font-size:15.5px;line-height:1.5;color:#2c3547}
+ul.clean{list-style:none;display:flex;flex-direction:column;gap:8px}
+ul.clean li{position:relative;padding-left:18px;font-size:17px;line-height:1.45}
+ul.clean li::before{content:"";position:absolute;left:2px;top:9px;width:7px;height:7px;border-radius:2px;background:var(--sec)}
+.card ul.clean li{font-size:15.5px}
+.stats{display:flex;gap:14px}
+.stat{flex:1;background:var(--sec-s);border-radius:12px;padding:14px 16px}
+.stat b{display:block;font-size:30px;font-weight:800;color:var(--sec);letter-spacing:-.02em;line-height:1.1}
+.stat span{font-size:13px;color:var(--muted)}
+table.t{width:100%;border-collapse:collapse;font-size:15px}
+table.t th{text-align:left;font-weight:700;font-size:12.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em;
+  padding:7px 9px;border-bottom:2px solid var(--line)}
+table.t td{padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+table.t td.n,table.t th.n{text-align:right;font-variant-numeric:tabular-nums}
+table.t tr.pick td{background:var(--sec-s);font-weight:700}
+table.t td.pick{background:var(--sec-s);font-weight:700;color:var(--sec)}
+table.t tr.grp td{background:var(--soft);font-weight:700;font-size:12.5px;color:var(--sec);padding:4px 7px}
+table.t.sm{font-size:14px} table.t.sm td,table.t.sm th{padding:5px 7px}
+.fig{width:100%;border-radius:8px;border:1px solid var(--line);display:block;background:#fff}
+.figcap{font-size:13.5px;color:var(--muted);margin-top:4px}
+.callout{border-left:4px solid var(--sec);background:var(--sec-s);padding:10px 14px;border-radius:0 10px 10px 0;font-size:16px;line-height:1.5}
+.callout b{color:var(--sec)}
+.flow{display:flex;align-items:stretch;gap:0;flex-wrap:nowrap}
+.flow .st{flex:1;background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:10px 10px;text-align:center;font-size:14.5px;line-height:1.35}
+.flow .st b{display:block;font-size:14.5px;margin-bottom:2px}
+.flow .st.on{background:var(--sec-s);border-color:transparent}
+.flow .ar{flex:0 0 22px;display:flex;align-items:center;justify-content:center;color:var(--faint);font-weight:700}
+.pill{display:inline-block;font-size:12.5px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--soft);border:1px solid var(--line);margin:2px 3px 2px 0}
+.big{font-size:20px;line-height:1.5}
+.muted{color:var(--muted)} .small{font-size:14px}
+.why{display:grid;grid-template-columns:150px 1fr;gap:6px 14px;font-size:14.5px;line-height:1.45}
+.why dt{font-weight:700;color:var(--sec)} .why dd{color:#2c3547}
+.k{font-weight:700;color:var(--sec)}
+.good{color:#0f8f53;font-weight:700} .bad{color:#c62a2a;font-weight:700}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
+.tl{display:flex;height:30px;border-radius:6px;overflow:hidden;font-size:12px;font-weight:600;color:#fff}
+.tl div{display:flex;align-items:center;justify-content:center;white-space:nowrap}
+/* title */
+.title-slide{justify-content:center;background:linear-gradient(135deg,#ffffff 0%,#f2f6ff 60%,#fff4ea 100%)}
+.title-slide .meta{margin-top:26px;font-size:17px;color:var(--muted)}
+.roadmap{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-top:8px}
+.roadmap .r{border-radius:14px;padding:16px 14px;min-height:210px;display:flex;flex-direction:column;gap:8px}
+.roadmap .r .no{font-size:13px;font-weight:800;opacity:.75}
+.roadmap .r b{font-size:18px}
+.roadmap .r p{font-size:13.5px;line-height:1.45;color:#2c3547}
+#nav{position:fixed;right:18px;bottom:14px;display:flex;gap:8px;z-index:5}
+#nav button{width:38px;height:38px;border-radius:50%;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:16px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+#bar{position:fixed;left:0;top:0;height:4px;background:var(--indigo);transition:width .25s;z-index:5}
+svg text{font-family:"Be Vietnam Pro",system-ui,sans-serif}
+
+/* v2 additions */
+.chain{display:grid;grid-template-columns:1fr 26px 1fr 26px 1fr;align-items:stretch;gap:0}
+.chain .c{border-radius:12px;padding:12px 14px;font-size:15px;line-height:1.5}
+.chain .c h4{font-size:12px;letter-spacing:.06em;text-transform:uppercase;margin-bottom:4px}
+.chain .c.obs{background:var(--teal-s)} .chain .c.obs h4{color:var(--teal)}
+.chain .c.dec{background:var(--amber-s)} .chain .c.dec h4{color:var(--amber)}
+.chain .c.res{background:var(--sec-s)} .chain .c.res h4{color:var(--sec)}
+.chain .ar{display:flex;align-items:center;justify-content:center;color:var(--faint);font-weight:800}
+.rules{display:flex;flex-direction:column;gap:8px}
+.rule{display:grid;grid-template-columns:1.15fr 1fr .9fr;gap:10px;align-items:stretch}
+.rule>div{border-radius:10px;padding:8px 12px;font-size:14.5px;line-height:1.45}
+.rule .o{background:var(--teal-s)} .rule .d{background:var(--amber-s)} .rule .r{background:var(--soft);border:1px solid var(--line)}
+.rule.h>div{background:none;border:none;padding:0 12px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.meas{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;flex:1;min-height:0}
+.box{border-radius:12px;padding:12px 16px;border:1px solid var(--line);background:var(--soft)}
+.box h4{font-size:12.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--sec);margin-bottom:6px}
+.box p,.box li{font-size:15px;line-height:1.5}
+.box.q{background:var(--sec-s);border-color:transparent}
+.box.mean{background:#eefaf1;border-color:#cbeed5} .box.mean h4{color:#0f8f53}
+ol.steps{list-style:none;counter-reset:s;display:flex;flex-direction:column;gap:7px}
+ol.steps li{counter-increment:s;position:relative;padding-left:34px;font-size:15px;line-height:1.45}
+ol.steps li::before{content:counter(s);position:absolute;left:0;top:0;width:24px;height:24px;border-radius:50%;background:var(--sec);color:#fff;font-size:12.5px;font-weight:700;display:flex;align-items:center;justify-content:center}
+pre.code{font-family:"JetBrains Mono",monospace;font-size:13.5px;line-height:1.5;background:#f3f5f9;border:1px solid var(--line);border-radius:10px;padding:10px 12px;white-space:pre;overflow:hidden;color:#24324a}
+.prm{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+.prm .p{border:1px solid var(--line);border-radius:12px;padding:11px 14px;background:#fff}
+.prm .p .v{font-family:"JetBrains Mono",monospace;font-weight:700;color:var(--sec);font-size:15px}
+.prm .p .nm{font-weight:700;font-size:15px}
+.prm .p p{font-size:14px;line-height:1.45;color:#2c3547;margin-top:3px}
+.prm .p p i{color:var(--muted)}
+.day{position:relative;height:34px;border-radius:6px;background:#f1f3f7;overflow:hidden}
+.day div{position:absolute;top:0;bottom:0;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#fff}
+.axis{display:flex;justify-content:space-between;font-size:11.5px;color:var(--faint);margin-top:3px}
+/* model part: index-style blocks */
+.lab{font-size:11.5px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;margin-bottom:4px}
+.dfn{background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:9px 14px}
+.dfn .lab{color:var(--muted)} .dfn p{font-size:14.5px;line-height:1.5}
+.obs{background:var(--teal-s);border-radius:12px;padding:9px 14px}
+.obs .lab{color:var(--teal)} .obs ul{padding-left:18px} .obs li{font-size:14.5px;line-height:1.5;margin:2px 0}
+.chose{background:var(--sec-s);border-left:4px solid var(--sec);border-radius:0 12px 12px 0;padding:9px 14px;font-size:15px;line-height:1.5}
+.chose .lab{color:var(--sec)}
+.stepgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.stp{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#fff}
+.stp .n{font-size:12px;font-weight:800;color:var(--muted);letter-spacing:.03em}
+.stp .v{font-size:22px;font-weight:800;color:var(--sec);margin:4px 0 2px;letter-spacing:-.01em}
+.stp p{font-size:13.5px;line-height:1.4;color:#2c3547}
+.ef{background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:10px 13px}
+.ef h3{font-size:14.5px;font-weight:700;margin-bottom:4px}
+.ef p{font-size:13.5px;line-height:1.45;color:#2c3547}
+.ef .to{margin-top:6px;font-size:13.5px;font-weight:700;color:var(--sec)}
+</style>
+</head>
+<body>
+<div id="bar"></div>
+<div id="stage">
+
+<!-- ================= 1 ================= -->
+<section class="slide title-slide">
+  <span class="tag">Báo cáo dự án</span>
+  <h1>Phát hiện nơi ở &amp; nơi làm việc<br>từ quỹ đạo GPS</h1>
+  <p class="big muted" style="margin-top:14px">GeoLife Trajectories 1.3 · từ file <code>.plt</code> thô tới API chạy trên AWS Lambda</p>
+  <div style="display:flex;gap:10px;margin-top:26px;flex-wrap:wrap">
+    <span class="pill">EDA</span><span class="pill">Preprocess</span><span class="pill">stay_point · DBSCAN</span>
+    <span class="pill">OpenAPI</span><span class="pill">MLflow registry</span><span class="pill">Lambda · API Gateway · S3</span><span class="pill">SQS · DynamoDB</span><span class="pill">CloudWatch · Drift</span>
+  </div>
+  <p class="meta">Nguyen Dat</p>
+</section>
+
+<!-- ================= 2 ================= -->
+<section class="slide">
+  <span class="tag">Tổng quan</span>
+  <h2>Hành trình của dự án</h2>
+  <p class="sub">Mỗi bước có version riêng và chỉ dùng output của bước trước. Mọi quyết định đều dựa trên số đo</p>
+  <div class="roadmap">
+    <div class="r" style="background:var(--blue-s)"><span class="no" style="color:var(--blue)">01</span><b>Bài toán</b><p>Từ GPS của một user, suy ra nơi ở và nơi làm việc. Dữ liệu không có nhãn</p></div>
+    <div class="r" style="background:var(--teal-s)"><span class="no" style="color:var(--teal)">02</span><b>EDA</b><p>Hiểu dữ liệu thô: cách ghi, giờ giấc, lỗi, nhiễu. Mỗi phát hiện dẫn tới một quyết định ở bước sau</p></div>
+    <div class="r" style="background:var(--amber-s)"><span class="no" style="color:var(--amber)">03</span><b>Preprocess</b><p>Làm sạch theo bằng chứng từ EDA. Chia dev / holdout không rò rỉ</p></div>
+    <div class="r" style="background:var(--violet-s)"><span class="no" style="color:var(--violet)">04</span><b>Model</b><p>Thuật toán stay_point và DBSCAN. Tuning trên dev, kiểm một lần trên holdout</p></div>
+    <div class="r" style="background:var(--rose-s)"><span class="no" style="color:var(--rose)">05</span><b>API &amp; Registry</b><p>Contract OpenAPI. Model được quản lý version trên MLflow registry</p></div>
+    <div class="r" style="background:var(--indigo-s)"><span class="no" style="color:var(--indigo)">06</span><b>AWS Lambda</b><p>Phục vụ sync và async, phát hành canary, giám sát, phát hiện drift. Có đo trên AWS</p></div>
+  </div>
+</section>
+
+<!-- ================= 3 · Bài toán ================= -->
+<section class="slide">
+  <span class="tag">01 · Bài toán</span>
+  <h2>Với mỗi user: home ở đâu, office ở đâu, và tin được bao nhiêu?</h2>
+  <div class="flow" style="margin:8px 0 18px">
+    <div class="st"><b>.plt thô</b>lat, lon, thời điểm UTC; 1 file = 1 trajectory</div><div class="ar">→</div>
+    <div class="st"><b>EDA</b>chỉ đọc dữ liệu thô, không chạy giải thuật</div><div class="ar">→</div>
+    <div class="st"><b>Preprocess v_1</b>làm sạch, giờ local, chia dev / holdout</div><div class="ar">→</div>
+    <div class="st" style="background:var(--violet-s);border-color:transparent"><b>Model</b>stay_point, DBSCAN; tham số chọn trên dev</div><div class="ar">→</div>
+    <div class="st on"><b>Output</b>toạ độ home / office + confidence, hoặc abstain</div>
+  </div>
+  <div class="grid3">
+    <div class="card"><h3>Đầu vào</h3><p>Chuỗi điểm GPS của một user, từ hàng nghìn tới hơn 2 triệu điểm. Không có nhãn home / office; chỉ 69/182 user có nhãn phương tiện (walk, bus, car…).</p></div>
+    <div class="card"><h3>Đầu ra</h3><p>Hai dòng (home, office): toạ độ, số giờ, số đêm / ngày, <code>confidence</code>. Không đủ bằng chứng thì <code>null</code> kèm lý do abstain.</p></div>
+    <div class="card"><h3>Quy tắc làm việc</h3><p>Mỗi preprocess / model có <b>version</b> và <code>config.yaml</code>. Tham số chọn trên <b>dev</b>; <b>holdout</b> chạy đúng một lần sau khi chốt.</p></div>
+  </div>
+  <div class="callout" style="margin-top:16px;background:var(--amber-s);border-color:var(--amber)"><b style="color:var(--amber)">Hệ quả của việc không có nhãn:</b> không đo được "đoán đúng bao nhiêu %". Chỉ đánh giá gián tiếp bước tạo stay (bằng nhãn phương tiện) và độ ổn định của dự đoán (confidence).</div>
+  <div class="src">Nguồn: <code>README.md</code> · <code>docs/evaluation.md</code></div>
+</section>
+
+<!-- ================= 4 · EDA ================= -->
+<section class="slide" data-c="eda">
+  <span class="tag">02 · EDA · 5 notebook, chỉ trên dữ liệu thô</span>
+  <h2>Kết luận EDA và hệ quả cho các bước sau</h2>
+  <div class="grid3" style="gap:10px;margin-top:6px">
+    <div class="ef"><h3>1 · Dữ liệu dồn vào ít user</h3><p>15 user (8,2%) chiếm 50% số điểm; user 153 có 2,16 triệu điểm.</p><div class="to">→ Chia theo nhóm; ép power user vào dev</div></div>
+    <div class="ef"><h3>2 · Ghi theo chuyến, không liên tục</h3><p>Mỗi (user, ngày) chỉ ghi trung vị 1,43 h. Gap giữa 2 file trung vị 11,2 h; với gap 4–24 h, 60% xuất hiện lại cách &lt; 0,5 km.</p><div class="to">→ Stay phải kéo qua khoảng không ghi</div></div>
+    <div class="ef"><h3>3 · Timestamp là UTC</h3><p>97,5% điểm ở UTC+8, còn lại ở 40 timezone khác (có DST). Theo UTC, đỉnh hoạt động sai sang 0–2h.</p><div class="to">→ Giờ local theo timezone thật của từng toạ độ</div></div>
+    <div class="ef"><h3>4 · Lỗi giá trị</h3><p>2,81% điểm trùng giây (99,5% cách nhau &lt; 10 m). Altitude hỏng: −777, tràn int16.</p><div class="to">→ Bỏ trùng (giữ điểm đầu), bỏ altitude</div></div>
+    <div class="ef"><h3>5 · File bị chép sang user khác</h3><p>1.679 file = 11,9% số điểm; nhóm lớn nhất 15 user, 25,1% số điểm.</p><div class="to">→ Không xoá; chia dev / holdout theo nhóm</div></div>
+    <div class="ef"><h3>6 · Outlier ít nhưng cực lớn</h3><p>0,22% điểm &gt; 300 km/h, phần lớn ở chuyến bay không nhãn; spike dồn vào vài file.</p><div class="to">→ Lọc file bay, file lỗi, spike</div></div>
+    <div class="ef"><h3>7 · Dao động khi đứng yên</h3><p>13.236 cửa sổ 10' đứng yên: bán kính chứa 90% điểm p50 = 16 m, p95 = 149 m, p99 = 746 m.</p><div class="to">→ Ứng viên bán kính D: 50–300 m</div></div>
+    <div class="ef"><h3>8 · Lịch Trung Quốc có ngày làm bù</h3><p>9,47% điểm có trạng thái ngày làm việc khác quy tắc "T2–T6".</p><div class="to">→ Dùng lịch chính thức, không dùng T2–T6</div></div>
+    <div class="ef"><h3>9 · Nhãn ít và lệch</h3><p>Nhãn phương tiện ở 69/182 user; 34,7% đoạn nhãn không có điểm GPS nào.</p><div class="to">→ Chỉ đánh giá gián tiếp, so sánh tương đối</div></div>
+  </div>
+  <div class="src">Nguồn: <code>EDA/01–05</code> · <code>docs/eda_findings.md</code></div>
+</section>
+
+<!-- ================= 5 · Preprocess ================= -->
+<section class="slide" data-c="pre">
+  <span class="tag">03 · Preprocess v_1</span>
+  <h2>Chỉ xoá cái chắc chắn sai; ngưỡng đặt ở vùng không nhạy</h2>
+  <div class="body" style="margin-top:6px">
+    <div class="col">
+      <table class="t sm">
+        <tr><th>Bước</th><th>Quy tắc</th><th class="n">Tác động</th></tr>
+        <tr><td>PP-2</td><td>Bỏ toạ độ / năm sai; trùng (user, giây) giữ điểm đầu</td><td class="n">−698.900 điểm</td></tr>
+        <tr><td>PP-4</td><td>Loại file bay: median tốc độ file &gt; 300 km/h (không file nào nằm trong 250–450)</td><td class="n">−19 file</td></tr>
+        <tr><td>PP-5</td><td>Loại file lỗi: spike ≥ 1% <b>và</b> ≥ 10 spike ("hoặc" sẽ loại nhầm 5 file ngắn)</td><td class="n">−1 file</td></tr>
+        <tr><td>PP-6</td><td>Xoá spike A→B→A: hai liên kết &gt; 150 km/h, A và C gần nhau</td><td class="n">−133 điểm</td></tr>
+        <tr><td>PP-7</td><td>Cắt đoạn tại bước nhảy &gt; 400 km/h; chỉ xoá đoạn 1 điểm, giữ bước nhảy giữa 2 đoạn dài</td><td class="n">−5.557 điểm</td></tr>
+        <tr><td>PP-8</td><td>Giờ local: tra timezone theo polygon cho từng toạ độ</td><td class="n">0 lỗi</td></tr>
+        <tr><td>PP-9</td><td>Nhóm user: file trùng + cùng (phút, ô ~100 m) ≥ 10% thời gian</td><td class="n">139 nhóm</td></tr>
+        <tr><td>PP-10</td><td>Chia theo nhóm, 30% user → holdout; nhóm &gt; 5% điểm ép vào dev</td><td class="n">0 nhóm 2 phía</td></tr>
+      </table>
+      <p class="small muted">Cố ý <b>không</b> làm: làm mượt / nội suy, cắt trajectory tại gap dài, lọc theo vùng Bắc Kinh, xoá file trùng. Khung giờ, lịch thuộc model.</p>
+    </div>
+    <div class="col w35">
+      <div class="stat"><b>24.091.430 điểm</b><span>giữ 96,84% · 18.649 file · 182 user</span></div>
+      <table class="t sm">
+        <tr><th></th><th class="n">dev</th><th class="n">holdout</th></tr>
+        <tr><td>User / nhóm</td><td class="n">135 / 100</td><td class="n">47 / 39</td></tr>
+        <tr><td>User có nhãn</td><td class="n">53</td><td class="n">16</td></tr>
+        <tr><td>Điểm</td><td class="n">76,6%</td><td class="n">23,4%</td></tr>
+      </table>
+      <div class="card"><h3>Vì sao chia theo nhóm</h3><p>Một trajectory bị chép sang nhiều user. Chia theo từng user thì cùng một đoạn đường nằm ở cả dev lẫn holdout, và tham số chọn trên dev đã "nhìn thấy" holdout.</p></div>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>preprocess/v_1/preprocess.ipynb</code> · <code>docs/preprocess_v1.md</code></div>
+</section>
+
+<!-- ================= 6 · Model overview ================= -->
+<section class="slide" data-c="model">
+  <span class="tag">04 · Model · tổng quan</span>
+  <h2>Hai model, cùng 4 tầng; chỉ khác cách tìm chỗ user ở lại</h2>
+  <div class="flow" style="margin:6px 0 14px">
+    <div class="st"><b>Điểm GPS</b>mọi file của user ghép theo thời gian</div><div class="ar">→</div>
+    <div class="st on"><b>① Lần ở lại</b>đoạn user ở yên một chỗ</div><div class="ar">→</div>
+    <div class="st on"><b>② Place</b>các lần ở lại cùng một chỗ</div><div class="ar">→</div>
+    <div class="st"><b>③ Home / office</b>cộng giờ theo khung đêm / hành chính</div><div class="ar">→</div>
+    <div class="st"><b>④ Confidence</b>bootstrap theo tuần, 200 lần</div>
+  </div>
+  <table class="t sm">
+    <tr><th style="width:15%">Tầng</th><th style="width:42%">stay_point</th><th>DBSCAN</th></tr>
+    <tr><td><b>① Lần ở lại</b></td><td>Đi dọc chuỗi điểm: đoạn nằm trong bán kính <b>D</b> quanh neo, dài ≥ <b>T</b> là một stay<br><span class="pill">anchor</span><span class="pill">D</span><span class="pill">T</span><span class="pill">max_gap</span></td><td rowspan="2">Tìm chỗ có <b>tổng thời gian</b> lưu lại lớn trên toàn lịch sử (mỗi cụm là một place), rồi mới cắt chuỗi điểm thành visit<br><span class="pill">eps</span><span class="pill">min_time</span><span class="pill">cell_m</span><span class="pill">T</span><span class="pill">bridge</span><span class="pill">max_gap</span></td></tr>
+    <tr><td><b>② Place</b></td><td>Gom các stay gần nhau trong <b>place_eps</b><br><span class="pill">place_eps</span></td></tr>
+    <tr><td><b>③ Home / office</b></td><td colspan="2">Chung: cắt mỗi lần ở lại thành lát giờ local, cộng giờ đêm / giờ hành chính theo place, chọn place nhiều giờ nhất <span class="pill">night_hours</span><span class="pill">work_hours</span><span class="pill">min_nights</span><span class="pill">min_workdays</span></td></tr>
+    <tr><td><b>④ Confidence</b></td><td colspan="2">Chung: lấy mẫu lại các tuần, chọn lại home / office, đếm tỉ lệ ra cùng place</td></tr>
+    <tr class="grp"><td colspan="3">Mỗi model có hai version, chỉ khác một chi tiết</td></tr>
+    <tr><td>v1 → v2</td><td>Neo cố định ở điểm đầu stay → neo đi theo tâm các điểm đã nhận</td><td>Toạ độ ô lưới là tâm hình học → trung bình có trọng số thời gian</td></tr>
+  </table>
+  <div class="callout" style="margin-top:12px"><b>Vì sao stay phải kéo qua gap:</b> user chỉ bật ghi khi di chuyển (trung vị 1,43 h / ngày). Thời gian ngủ và làm việc nằm gần hết trong khoảng không ghi giữa hai file; cắt stay tại mỗi file thì gần như không còn stay qua đêm. Cả hai model coi gap ≤ <code>max_gap</code> là ở yên.</div>
+  <div class="src">Nguồn: <code>src/geolife/models/</code> · <code>docs/models/*.md</code> mục "Model làm gì"</div>
+</section>
+
+<!-- ================= 7 · stay_point ================= -->
+<section class="slide" data-c="model">
+  <span class="tag">04 · Thuật toán · ① stay_point</span>
+  <h2>stay_point: tìm những đoạn điểm nằm yên trong bán kính D đủ lâu</h2>
+  <div class="body" style="margin-top:6px">
+    <div class="col w45">
+      <svg viewBox="0 0 520 300" style="width:100%">
+        <style>.pt{fill:#8b93a4}.in{fill:#7042d8}.t1{font-size:13px;fill:#172033;font-weight:700}.t2{font-size:12px;fill:#5b6578}</style>
+        <rect x="0" y="0" width="520" height="300" rx="12" fill="#f5f7fa"/>
+        <circle class="pt" cx="30" cy="260" r="4"/><circle class="pt" cx="62" cy="238" r="4"/><circle class="pt" cx="96" cy="218" r="4"/><circle class="pt" cx="132" cy="196" r="4"/>
+        <circle cx="185" cy="165" r="70" fill="none" stroke="#d6264f" stroke-width="1.6" stroke-dasharray="5 4"/>
+        <circle cx="213" cy="155" r="70" fill="rgba(112,66,216,.07)" stroke="#7042d8" stroke-width="1.6" stroke-dasharray="5 4"/>
+        <circle cx="185" cy="165" r="6" fill="#d6264f"/>
+        <circle class="in" cx="200" cy="150" r="4"/><circle class="in" cx="222" cy="172" r="4"/><circle class="in" cx="210" cy="138" r="4"/><circle class="in" cx="235" cy="158" r="4"/><circle class="in" cx="226" cy="140" r="4"/><circle class="in" cx="245" cy="168" r="4"/><circle class="in" cx="216" cy="160" r="4"/><circle class="in" cx="240" cy="146" r="4"/>
+        <circle cx="213" cy="155" r="5" fill="none" stroke="#7042d8" stroke-width="2.5"/>
+        <circle class="pt" cx="320" cy="118" r="4"/><circle class="pt" cx="365" cy="98" r="4"/><circle class="pt" cx="410" cy="82" r="4"/><circle class="pt" cx="455" cy="68" r="4"/>
+        <line x1="185" y1="165" x2="185" y2="235" stroke="#d6264f" stroke-width="1.4"/><text class="t1" x="192" y="214" fill="#d6264f">D</text>
+        <text class="t1" x="20" y="30">Đang đi → dừng lại → đi tiếp</text>
+        <text class="t2" x="20" y="50">● đỏ: neo v1 = điểm đầu của stay</text>
+        <text class="t2" x="20" y="68">○ tím: neo v2 = tâm các điểm đã nhận</text>
+        <text class="t2" x="300" y="200">stay khi thời gian từ điểm đầu</text>
+        <text class="t2" x="300" y="217">tới điểm cuối ≥ T</text>
+        <text class="t2" x="300" y="246">khoảng không ghi giữa hai điểm</text>
+        <text class="t2" x="300" y="263">≤ max_gap vẫn tính là ở yên</text>
+      </svg>
+    </div>
+    <div class="col">
+      <pre class="code">i = 0
+while i &lt; n:
+    neo = p[i]
+    j = i + 1
+    while t[j] - t[j-1] ≤ max_gap  and  d(neo, p[j]) ≤ D:
+        j += 1                      # v2: neo = tâm các điểm i..j
+    if t[j-1] - t[i] ≥ T:
+        ghi stay(i, j-1); i = j     # toạ độ stay = trung bình các điểm
+    else:
+        i += 1</pre>
+      <div class="card"><h3>Vì sao có v2 (neo động)</h3><p>Nếu điểm đầu là một fix lệch ở mép đám mây dao động, v1 đặt neo sai và chẻ một lần dừng thành hai. v2 cho neo đi theo tâm các điểm đã nhận, cập nhật O(1) mỗi bước bằng cộng dồn.</p></div>
+      <p class="small muted">Thuật toán gốc: Li et al., 2008.</p>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>src/geolife/models/stay_point.py</code> · <code>docs/models/stay_point_v1.md</code>, <code>stay_point_v2.md</code></div>
+</section>
+
+<!-- ================= 8 · place → home/office ================= -->
+<section class="slide" data-c="model">
+  <span class="tag">04 · Thuật toán · ② place → ③ home / office</span>
+  <h2>Từ stay tới home / office: gom chỗ, cắt theo giờ, chọn theo luật</h2>
+  <div class="body" style="margin-top:6px">
+    <div class="col">
+      <div class="card"><h3>② Gom stay thành place</h3><p>Lấy stay dài nhất làm tâm, kéo mọi stay chưa gán trong bán kính <code>place_eps</code> vào, rồi lặp lại. Cách này không "nối chuỗi" được, nên toạ độ không bị kéo vào giữa nhà và chỗ làm.</p></div>
+      <div class="card"><h3>③ Cắt mỗi stay thành lát giờ local, gắn hai cờ</h3>
+        <p style="margin-bottom:8px">Ví dụ một ngày làm việc của một user:</p>
+        <div class="day">
+          <div style="left:0;width:37.5%;background:rgba(112,66,216,.18)"></div><div style="left:91.7%;width:8.3%;background:rgba(112,66,216,.18)"></div>
+          <div style="left:37.5%;width:37.5%;background:rgba(13,148,136,.15)"></div>
+          <div style="left:0;width:33%;top:7px;bottom:7px;background:#7042d8;border-radius:4px">stay ở place A</div>
+          <div style="left:39.6%;width:35.4%;top:7px;bottom:7px;background:#0f8f83;border-radius:4px">stay ở place B</div>
+          <div style="left:83%;width:17%;top:7px;bottom:7px;background:#7042d8;border-radius:4px">place A</div>
+        </div>
+        <div class="axis"><span>0h</span><span>6h</span><span>12h</span><span>18h</span><span>24h</span></div>
+        <p class="small" style="margin-top:6px">Nền tím = khung đêm [22, 9), áp cho mọi ngày. Nền xanh = khung hành chính [9, 18), chỉ áp cho ngày làm việc. Giờ đêm cộng cho A, giờ hành chính cộng cho B.</p></div>
+    </div>
+    <div class="col w40">
+      <div class="card hl"><h3>Chọn vai trò</h3>
+        <p><b>Home</b> = place có nhiều giờ đêm nhất và có ≥ <code>min_nights</code> đêm.</p>
+        <p style="margin-top:6px"><b>Office</b> = place có nhiều giờ hành chính nhất, cách home &gt; 200 m, có ≥ <code>min_workdays</code> ngày làm việc.</p></div>
+      <div class="card"><h3>Không đủ thì abstain</h3>
+        <table class="t sm">
+          <tr><td><code>no_night_stay</code></td><td>không có stay nào ban đêm</td></tr>
+          <tr><td><code>insufficient_nights</code></td><td>chưa đủ số đêm</td></tr>
+          <tr><td><code>no_distinct_office</code></td><td>chỗ làm trùng nhà</td></tr>
+          <tr><td><code>insufficient_workdays</code></td><td>chưa đủ ngày làm việc</td></tr>
+        </table></div>
+      <p class="small muted">DBSCAN dùng lại đúng tầng ③ này, trên bảng visit thay cho bảng stay.</p>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>src/geolife/home_office.py</code>, <code>calendar.py</code> · <code>docs/models/stay_point_v1.md</code></div>
+</section>
+
+<!-- ================= 9 · DBSCAN ================= -->
+<section class="slide" data-c="model">
+  <span class="tag">04 · Thuật toán · ①② DBSCAN</span>
+  <h2>DBSCAN: tìm chỗ user ở lâu trên toàn bộ lịch sử, rồi mới cắt lần ghé</h2>
+  <div class="body" style="margin-top:8px">
+    <div class="col">
+      <ol class="steps">
+        <li><b>Trọng số thời gian:</b> mỗi điểm nặng bằng số giây tới điểm kế tiếp (gap &gt; max_gap thì nặng 0). Mật độ vì thế là <b>thời gian lưu lại</b>, không phụ thuộc thiết bị ghi 1 giây hay 5 giây một điểm.</li>
+        <li><b>Gộp điểm vào ô lưới</b> cạnh <code>cell_m</code> và cộng trọng số. User lớn nhất có 2,2 triệu điểm, DBSCAN trên từng điểm quá nặng.</li>
+        <li><b>DBSCAN có trọng số:</b> một ô là lõi khi tổng thời gian trong bán kính <code>eps</code> ≥ <code>min_time</code>. Các ô lõi liền nhau tạo thành một cụm, <b>mỗi cụm là một place</b>.</li>
+        <li><b>Visit:</b> đi dọc chuỗi điểm, đoạn liên tiếp cùng cụm là một visit. Nhiễu chen giữa ngắn hơn <code>bridge</code> thì nối vào. Giữ visit ≥ T.</li>
+        <li><b>Home / office và confidence:</b> dùng lại tầng ③ ④ của stay_point.</li>
+      </ol>
+    </div>
+    <div class="col w40">
+      <div class="card"><h3>Khác stay_point ở đâu</h3><p>stay_point nhìn từng lần dừng quanh một neo. DBSCAN nhìn tổng thời gian ở một chỗ trên cả lịch sử, nên chỗ ghé ngắn nhưng nhiều lần vẫn thành place, còn chỗ ghé một lần ngắn thì không.</p></div>
+      <div class="card hl"><h3>Lỗi đặc trưng: nối chuỗi</h3><p>Ô ven đường đi làm tích đủ thời gian sau nhiều ngày, nối nhà với chỗ làm thành một cụm dài, khiến toạ độ rơi vào giữa hai nơi. Tuning đo trực tiếp lỗi này bằng <b>% place rộng hơn 500 m</b>.</p></div>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>src/geolife/models/dbscan.py</code> · <code>docs/models/dbscan_v1.md</code>, <code>dbscan_v2.md</code></div>
+</section>
+
+<!-- ================= 10 · Chỉ số ================= -->
+<section class="slide" data-c="model">
+  <span class="tag">04 · Đánh giá · định nghĩa trước khi tuning</span>
+  <h2>Không có nhãn: các chỉ số dùng để chọn tham số</h2>
+  <table class="t sm" style="margin-top:6px">
+    <tr><th style="width:19%">Chỉ số</th><th>Định nghĩa</th><th style="width:27%">Tốt khi</th></tr>
+    <tr><td><b>Stay / ngày</b></td><td>Số stay ÷ số cặp (user, ngày local) có dữ liệu</td><td>Vài stay / ngày; quá cao = phân mảnh hoặc dừng đèn đỏ</td></tr>
+    <tr><td><b>Stay giả</b></td><td>Trong các stay nằm ≥ 50% ở đoạn có nhãn phương tiện: % stay có ≥ 50% số điểm mang nhãn di chuyển (bus, car, subway…). <code>walk</code> không tính</td><td>Thấp. Chỉ so tương đối giữa các giá trị tham số</td></tr>
+    <tr><td><b>Phân mảnh</b></td><td>% stay bắt đầu ≤ 15 phút sau stay trước <b>và</b> cách nó ≤ 250 m (một lần dừng bị chẻ đôi). Định nghĩa cố định</td><td>Thấp</td></tr>
+    <tr><td><b>Stay dài</b></td><td>Số stay ≥ 6 giờ: giờ ở nhà / chỗ làm nằm ở đây</td><td>Cao</td></tr>
+    <tr><td><b>User có home / office</b></td><td>Số user không bị abstain ở vai trò đó</td><td>Cao, nhưng không bằng mọi giá</td></tr>
+    <tr><td><b>Home / office dịch</b></td><td>% user có toạ độ home (office) lệch &gt; 200 m so với khi chạy ở giá trị tham số liền trước</td><td>Thấp (dự đoán ổn định)</td></tr>
+    <tr><td><b>Trùng mốc @k</b></td><td>Mốc = home / office từ toàn bộ dữ liệu. Bốc ngẫu nhiên k đêm (ngày làm việc), chọn lại; % lần ra cùng place</td><td>Cao</td></tr>
+    <tr><td><b>Place rộng</b> <span class="muted">(DBSCAN)</span></td><td>% place có visit xa tâm hơn 500 m: đo trực tiếp lỗi nối chuỗi</td><td>≤ 5%</td></tr>
+  </table>
+  <div class="callout" style="margin-top:12px">Nhãn phương tiện được ghi độc lập với GPS (34,7% đoạn nhãn không có điểm nào), nên tỉ lệ stay giả bị thổi phồng. Nó chỉ dùng để <b>so giữa các giá trị tham số trong cùng một tập</b>. Stay giả chỉ đo được ở 53 user có nhãn của dev.</div>
+  <div class="src">Nguồn: <code>docs/evaluation.md</code> · <code>src/geolife/evaluation.py</code></div>
+</section>
+
+<!-- ================= 11 · Tuning roadmap ================= -->
+<section class="slide" data-c="model">
+  <span class="tag">04 · Tuning stay_point v1 · chỉ trên dev (135 user)</span>
+  <h2>8 bước, mỗi bước: định nghĩa → xét → output cho thấy → chọn</h2>
+  <div class="stepgrid" style="margin-top:10px">
+    <div class="stp"><div class="n">B1 · khoảng D</div><div class="v">50–300 m</div><p>Từ dao động khi đứng yên (EDA)</p></div>
+    <div class="stp"><div class="n">B2 · D × T</div><div class="v">T trước</div><p>Số stay nhạy với T hơn D</p></div>
+    <div class="stp"><div class="n">B3 · T</div><div class="v">20 phút</div><p>T lớn nhất trước khi stay giả tăng</p></div>
+    <div class="stp"><div class="n">B4 · D</div><div class="v">200 m</div><p>Đổi ít stay giả lấy nhiều stay dài</p></div>
+    <div class="stp"><div class="n">B5 · max_gap</div><div class="v">24 h</div><p>Sau 24 h, "quay lại đúng chỗ" chỉ còn mức tình cờ</p></div>
+    <div class="stp"><div class="n">B6 · khung giờ</div><div class="v">[22,9) · [9,18)</div><p>Đo từ chính các stay dài</p></div>
+    <div class="stp"><div class="n">B7 · place_eps</div><div class="v">200 m</div><p>Home / office ít dịch nhất</p></div>
+    <div class="stp"><div class="n">B8 · min ngày</div><div class="v">3 / 3</div><p>k nhỏ nhất trùng mốc ≥ 60%</p></div>
+  </div>
+  <div class="grid2" style="margin-top:18px">
+    <div class="card"><h3>Thứ tự có chủ đích</h3><p>Bước sau dùng giá trị đã chọn ở bước trước. B6 chỉ cần stay nên làm trước place_eps; B8 cần đủ mọi tham số nên làm cuối. Holdout không xuất hiện trong bảng nào của tuning.</p></div>
+    <div class="card hl"><h3>Quy tắc viết trước, áp sau</h3><p>stay_point v2 và DBSCAN chạy lại đúng các bước này với <b>cùng quy tắc chọn</b>. Giá trị khác nhau (vd. place_eps 300 m ở v2) đến từ dữ liệu, không do chỉnh tay.</p></div>
+  </div>
+  <div class="src">Nguồn: <code>models_tuning/stay_point/v_1/tuning.ipynb</code> · <code>docs/models/stay_point_v1.md</code></div>
+</section>
+
+<!-- ================= 12 · B1–B2 ================= -->
+<section class="slide" data-c="model">
+  <span class="tag">04 · Tuning · B1 – B2</span>
+  <h2>Khoảng ứng viên của D, và chọn T hay D trước?</h2>
+  <div class="body" style="margin-top:6px">
+    <div class="col">
+      <div class="dfn"><div class="lab">B1 · Định nghĩa</div><p>D phải chứa được dao động GPS khi user đứng yên; nếu không, một lần dừng bị chẻ thành nhiều mảnh.</p></div>
+      <img class="fig" src="figures/b1_jitter_radius.png" alt="Phân bố bán kính p90 trong cửa sổ đứng yên">
+      <div class="figcap">EDA: 13.236 cửa sổ 10 phút đứng yên, bán kính chứa 90% số điểm. p50 16 m · p90 71 m · <b>p95 149 m</b> · p99 746 m</div>
+      <div class="chose"><div class="lab">⇒ Chọn</div>Ứng viên <b>D ∈ {50, 100, 200, 300} m</b>. D = 50 m chỉ chứa ~3/4 số cửa sổ; từ ~150 m chứa 95%.</div>
+    </div>
+    <div class="col">
+      <div class="dfn"><div class="lab">B2 · Xét</div><p>Stay / ngày trên lưới D × T (max_gap = 24 h).</p></div>
+      <table class="t sm">
+        <tr><th>D \ T</th><th class="n">5'</th><th class="n">10'</th><th class="n">20'</th><th class="n">30'</th><th class="n">60'</th></tr>
+        <tr><td>50 m</td><td class="n">3,46</td><td class="n">1,95</td><td class="n">1,14</td><td class="n">0,84</td><td class="n">0,53</td></tr>
+        <tr><td>100 m</td><td class="n">4,18</td><td class="n">2,54</td><td class="n">1,63</td><td class="n">1,27</td><td class="n">0,86</td></tr>
+        <tr><td>200 m</td><td class="n">4,90</td><td class="n">3,06</td><td class="n pick">2,11</td><td class="n">1,73</td><td class="n">1,24</td></tr>
+        <tr><td>300 m</td><td class="n">5,30</td><td class="n">3,27</td><td class="n">2,33</td><td class="n">1,95</td><td class="n">1,44</td></tr>
+      </table>
+      <div class="obs"><div class="lab">Output cho thấy</div><ul>
+        <li>T: 5 → 60 phút làm số stay giảm <b>3–6 lần</b>.</li>
+        <li>D: 50 → 300 m chỉ làm số stay tăng <b>1,5–2,7 lần</b>.</li>
+        <li>T = 5 phút cho 3,5–5,3 stay / ngày: quá nhiều so với nhịp sống bình thường.</li></ul></div>
+      <div class="chose"><div class="lab">⇒ Chọn</div><b>Chọn T trước (B3), rồi mới chọn D (B4)</b>, vì T quyết định số stay nhiều hơn.</div>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>models_tuning/stay_point/v_1/tuning.ipynb</code> · <code>docs/models/stay_point_v1.md</code> B1, B2</div>
+</section>
+
+<!-- ================= 13 · B3 ================= -->
+<section class="slide" data-c="model">
+  <span class="tag">04 · Tuning · B3</span>
+  <h2>Chọn T bằng tỉ lệ stay giả</h2>
+  <div class="body" style="margin-top:6px">
+    <div class="col">
+      <div class="dfn"><div class="lab">Định nghĩa</div><p>Dùng 53 user có nhãn trong dev. <b>Stay giả</b>: stay nằm trong đoạn có nhãn mà ≥ 50% số điểm mang nhãn di chuyển (không tính <code>walk</code>: đi loanh quanh trong khuôn viên vẫn là đang ở đó). Xét D = 100 và 200 m.</p></div>
+      <table class="t sm">
+        <tr><th>T</th><th class="n">5'</th><th class="n">10'</th><th class="n">20'</th><th class="n">30'</th><th class="n">60'</th></tr>
+        <tr><td>Stay giả, D = 100 m</td><td class="n">44,3%</td><td class="n">43,0%</td><td class="n pick">43,3%</td><td class="n">45,4%</td><td class="n">49,0%</td></tr>
+        <tr><td>Stay giả, D = 200 m</td><td class="n">46,9%</td><td class="n">46,2%</td><td class="n pick">46,9%</td><td class="n">48,5%</td><td class="n">52,1%</td></tr>
+      </table>
+      <div class="obs"><div class="lab">Output cho thấy</div><ul>
+        <li>5 → 20 phút: stay giả gần như <b>phẳng</b> (chênh &lt; 1 điểm %).</li>
+        <li>Từ 30 phút: <b>tăng rõ</b>. T lớn bỏ stay thật ngắn nhưng giữ stay dài dưới nhãn xe (xe đỗ lâu).</li>
+        <li>Mức 43–52% cao một phần vì nhiễu nhãn, nên chỉ so giữa các T.</li></ul></div>
+    </div>
+    <div class="col w45">
+      <img class="fig" src="figures/b3_fake_stay_by_T.png" alt="Stay giả theo T">
+      <div class="chose"><div class="lab">⇒ Chọn</div><b>T = 20 phút</b>: giá trị lớn nhất trước khi stay giả tăng. Trong vùng phẳng, T lớn hơn cho ít stay vụn hơn (D = 200: 3,06 → 2,11 stay / ngày khi T 10 → 20).</div>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>models_tuning/stay_point/v_1/tuning.ipynb</code> · <code>docs/models/stay_point_v1.md</code> B3</div>
+</section>
+
+<!-- ================= 14 · B4 ================= -->
+<section class="slide" data-c="model">
+  <span class="tag">04 · Tuning · B4</span>
+  <h2>Chọn D: phân mảnh, stay giả, stay dài (T = 20')</h2>
+  <div class="body" style="margin-top:6px">
+    <div class="col">
+      <table class="t sm">
+        <tr><th>D</th><th class="n">Stay / ngày</th><th class="n">Phân mảnh</th><th class="n">Stay giả</th><th class="n">Stay ≥ 6 h</th><th class="n">Δ stay dài</th><th class="n">Home / office</th></tr>
+        <tr><td>50 m</td><td class="n">1,14</td><td class="n">14,9%</td><td class="n">43,0%</td><td class="n">1.702</td><td class="n">–</td><td class="n">–</td></tr>
+        <tr><td>100 m</td><td class="n">1,63</td><td class="n">14,1%</td><td class="n">43,3%</td><td class="n">3.071</td><td class="n">+80%</td><td class="n">77 / 61</td></tr>
+        <tr class="pick"><td>200 m</td><td class="n">2,11</td><td class="n">13,3%</td><td class="n">46,9%</td><td class="n">4.829</td><td class="n">+57%</td><td class="n">88 / 76</td></tr>
+        <tr><td>300 m</td><td class="n">2,33</td><td class="n">11,6%</td><td class="n">50,2%</td><td class="n">5.825</td><td class="n">+21%</td><td class="n">92 / 78</td></tr>
+      </table>
+      <div class="obs"><div class="lab">Output cho thấy</div><ul>
+        <li>Phân mảnh giảm chậm: 14,9% → 11,6% trên cả dải D.</li>
+        <li>Stay giả phẳng tới 100 m, rồi +3,5 điểm % mỗi bước.</li>
+        <li><b>Stay dài tăng mạnh tới 200 m (+57%)</b>, rồi chậm lại (+21%). Hai điểm trước / sau một gap qua đêm lệch nhau nhiều hơn khi đứng yên liên tục, nên D nhỏ làm đứt stay qua đêm.</li></ul></div>
+    </div>
+    <div class="col w35">
+      <div class="chose"><div class="lab">⇒ Chọn</div><b>D = 200 m</b>: đổi 3,6 điểm % stay giả (43,3 → 46,9%) lấy +57% stay dài. Chứa được p95 dao động khi đứng yên (149 m).</div>
+      <div class="card"><h3>Vì sao không 300 m</h3><p>Lợi ích stay dài nhỏ dần (+21%), office gần như không tăng (76 → 78), stay giả vẫn +3,3 điểm %, và bán kính bắt đầu gộp hai nơi khác nhau.</p></div>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>models_tuning/stay_point/v_1/tuning.ipynb</code> · <code>docs/models/stay_point_v1.md</code> B4</div>
+</section>
+
+<!-- ================= 15 · B5 ================= -->
+<section class="slide" data-c="model">
+  <span class="tag">04 · Tuning · B5</span>
+  <h2>Chọn max_gap: sau khoảng không ghi, user còn ở đúng chỗ cũ?</h2>
+  <div class="dfn" style="margin-top:4px"><div class="lab">Định nghĩa</div><p>Với mọi cặp điểm liên tiếp có gap ≥ 10 phút: <b>% quay lại đúng chỗ</b> = % cặp mà điểm sau cách điểm trước ≤ D (200 m). Sau đó xét chỉ số stay theo max_gap (D = 200 m, T = 20').</p></div>
+  <table class="t sm" style="margin-top:10px">
+    <tr><th>Gap</th><th class="n">10'–1 h</th><th class="n">1–3 h</th><th class="n">3–6 h</th><th class="n">6–12 h</th><th class="n">12–24 h</th><th class="n">24–48 h</th><th class="n">48–72 h</th><th class="n">3–7 ngày</th><th class="n">&gt; 7 ngày</th></tr>
+    <tr><td>Số cặp</td><td class="n">14.174</td><td class="n">5.329</td><td class="n">2.749</td><td class="n">5.149</td><td class="n">4.781</td><td class="n">1.163</td><td class="n">339</td><td class="n">384</td><td class="n">307</td></tr>
+    <tr><td>% quay lại đúng chỗ</td><td class="n">72%</td><td class="n">61%</td><td class="n">47%</td><td class="n">44%</td><td class="n">32%</td><td class="n pick">22%</td><td class="n">19%</td><td class="n">18%</td><td class="n">18%</td></tr>
+  </table>
+  <div class="body" style="margin-top:12px">
+    <div class="col">
+      <table class="t sm">
+        <tr><th>max_gap</th><th class="n">6 h</th><th class="n">12 h</th><th class="n">24 h</th><th class="n">48 h</th><th class="n">72 h</th><th class="n">∞</th></tr>
+        <tr><td>Stay / ngày</td><td class="n">1,65</td><td class="n">1,92</td><td class="n pick">2,11</td><td class="n">2,14</td><td class="n">2,15</td><td class="n">2,17</td></tr>
+        <tr><td>Phân mảnh</td><td class="n">15,5%</td><td class="n">14,0%</td><td class="n pick">13,3%</td><td class="n">13,2%</td><td class="n">13,2%</td><td class="n">13,2%</td></tr>
+        <tr><td>Stay giả</td><td class="n">41,7%</td><td class="n">45,7%</td><td class="n pick">46,9%</td><td class="n">46,9%</td><td class="n">46,8%</td><td class="n">46,8%</td></tr>
+        <tr><td>Stay dài ≥ 6 h</td><td class="n">161</td><td class="n">2.888</td><td class="n pick">4.829</td><td class="n">5.133</td><td class="n">5.210</td><td class="n">5.356</td></tr>
+      </table>
+    </div>
+    <div class="col w40">
+      <div class="obs"><div class="lab">Output cho thấy</div><ul>
+        <li>Từ 24 h, % quay lại đứng yên ở 18–22% = mức tình cờ (chủ yếu là đã về nhà).</li>
+        <li>Chỉ số bão hoà sau 24 h: lên 48 h chỉ thêm 6% stay dài; xuống 12 h mất 40%.</li></ul></div>
+      <div class="chose"><div class="lab">⇒ Chọn</div><b>max_gap = 24 h</b></div>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>models_tuning/stay_point/v_1/tuning.ipynb</code> · <code>docs/models/stay_point_v1.md</code> B5</div>
+</section>
+
+<!-- ================= 16 · B6 ================= -->
+<section class="slide" data-c="model">
+  <span class="tag">04 · Tuning · B6</span>
+  <h2>Khung đêm và khung hành chính: đo từ chính dữ liệu</h2>
+  <div class="body" style="margin-top:4px">
+    <div class="col">
+      <img class="fig" src="figures/b6_hour_coverage.png" alt="% stay phủ từng giờ">
+      <div class="obs"><div class="lab">Output cho thấy</div><ul>
+        <li>Đêm: đạt 60% từ <b>22:00 (67%) tới hết 08:00 (67%)</b>; 21:00 (53%) và 09:00 (45%) không đạt.</li>
+        <li>Ngày: đạt 40% từ <b>09:00 (42%) tới hết 17:00 (61%)</b>; 18:00 (39%) không đạt. Hai khung không chồng lấn.</li></ul></div>
+    </div>
+    <div class="col w35">
+      <div class="dfn"><div class="lab">Mẫu đo (stay từ B1–B5)</div><p><b>Stay qua đêm:</b> dài 6–24 h, chứa 03:00 local → 3.136 stay, 81 user.<br><b>Stay ban ngày:</b> ≥ 3 h, trong 06–22h của ngày làm việc → 1.762 stay, 66 user.<br><b>% phủ giờ h</b> tính theo từng user rồi lấy trung bình, để power user không lấn át.</p></div>
+      <div class="dfn"><div class="lab">Quy tắc</div><p>Đêm: giờ phủ ≥ <b>60%</b>, chặt vì giờ ngủ đồng đều và khung đêm quyết định home.<br>Ngày: giờ phủ ≥ <b>40%</b>, nhẹ vì giờ đến / về chỗ làm lệch nhau nhiều.</p></div>
+      <div class="chose"><div class="lab">⇒ Chọn</div><b>Đêm [22, 9)</b>, mọi ngày kể cả lễ, cuối tuần.<br><b>Hành chính [9, 18)</b>, chỉ ngày làm việc (có ngày làm bù).</div>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>models_tuning/stay_point/v_1/tuning.ipynb</code> · <code>docs/models/stay_point_v1.md</code> B6</div>
+</section>
+
+<!-- ================= 17 · B7–B8 ================= -->
+<section class="slide" data-c="model">
+  <span class="tag">04 · Tuning · B7 – B8</span>
+  <h2>Gom stay thành place, và cần bao nhiêu ngày để trả lời</h2>
+  <div class="body" style="margin-top:6px">
+    <div class="col">
+      <div class="dfn"><div class="lab">B7 · place_eps</div><p>Nhỏ quá: một nơi bị chia thành nhiều place, home nhảy chỗ. Lớn quá: nhà và quán đầu ngõ bị gộp. Đo % user có home / office dịch &gt; 200 m so với place_eps liền trước.</p></div>
+      <table class="t sm">
+        <tr><th>place_eps</th><th class="n">Home / office</th><th class="n">Home dịch</th><th class="n">Office dịch</th></tr>
+        <tr><td>50 m</td><td class="n">74 / 54</td><td class="n">–</td><td class="n">–</td></tr>
+        <tr><td>100 m</td><td class="n">85 / 63</td><td class="n">9,5%</td><td class="n">13,0%</td></tr>
+        <tr class="pick"><td>200 m</td><td class="n">88 / 76</td><td class="n">2,4%</td><td class="n">4,8%</td></tr>
+        <tr><td>300 m</td><td class="n">88 / 78</td><td class="n">3,4%</td><td class="n">6,7%</td></tr>
+        <tr><td>500 m</td><td class="n">89 / 75</td><td class="n">4,5%</td><td class="n">5,3%</td></tr>
+      </table>
+      <div class="chose"><div class="lab">⇒ Chọn</div><b>place_eps = 200 m</b>: ổn định nhất cho cả hai vai trò, số user có home đã chạm trần; lớn hơn thì lại gộp nhà với nơi gần nhà.</div>
+    </div>
+    <div class="col">
+      <div class="dfn"><div class="lab">B8 · Trùng mốc @k</div><p>User nhiều dữ liệu (≥ 20 đêm / ngày làm việc). Bốc ngẫu nhiên k đêm (ngày), chọn lại home / office chỉ từ k ngày đó, đo % lần ra cùng place với mốc.</p></div>
+      <table class="t sm">
+        <tr><th>k</th><th class="n">1</th><th class="n">2</th><th class="n">3</th><th class="n">5</th><th class="n">10</th></tr>
+        <tr><td>Home (48 user)</td><td class="n">49%</td><td class="n">55%</td><td class="n pick">61%</td><td class="n">70%</td><td class="n">84%</td></tr>
+        <tr><td>Office (37 user)</td><td class="n">48%</td><td class="n">59%</td><td class="n pick">64%</td><td class="n">70%</td><td class="n">80%</td></tr>
+      </table>
+      <div class="chose"><div class="lab">⇒ Chọn</div><b>min_nights = min_workdays = 3</b>: k nhỏ nhất mà cả hai vai trò trùng ≥ 60%. Dưới mốc này model abstain.</div>
+      <div class="callout" style="background:var(--amber-s);border-color:var(--amber);font-size:14.5px">Đây là mức tối thiểu: với 3 đêm vẫn ~2/5 trường hợp khác kết quả khi có đủ dữ liệu. Vì vậy mỗi dự đoán cần <b style="color:var(--amber)">confidence</b>.</div>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>models_tuning/stay_point/v_1/tuning.ipynb</code> · <code>docs/models/stay_point_v1.md</code> B7, B8</div>
+</section>
+
+<!-- ================= 18 · v2 + DBSCAN tuning ================= -->
+<section class="slide" data-c="model">
+  <span class="tag">04 · Tuning · stay_point v2 và DBSCAN</span>
+  <h2>Cùng quy tắc chọn; chỉ đổi ở chỗ dữ liệu cho lý do</h2>
+  <div class="body" style="margin-top:6px">
+    <div class="col w45">
+      <table class="t sm">
+        <tr><th>Tham số chốt</th><th class="n">stay_point v1</th><th class="n">stay_point v2</th><th class="n">DBSCAN v1 / v2</th></tr>
+        <tr><td>T / max_gap</td><td class="n">20' / 24 h</td><td class="n">20' / 24 h</td><td class="n">20' / 24 h</td></tr>
+        <tr><td>Bán kính</td><td class="n">D 200 m</td><td class="n">D 200 m</td><td class="n">eps 100 m</td></tr>
+        <tr><td>Gom place</td><td class="n">200 m</td><td class="n pick">300 m</td><td class="n">min_time 240'</td></tr>
+        <tr><td>Khác</td><td class="n">–</td><td class="n">–</td><td class="n">bridge 10' · cell 30 m</td></tr>
+        <tr><td>Khung đêm / ngày</td><td class="n">[22,9) / [9,18)</td><td class="n">[22,9) / [9,18)</td><td class="n pick">[21,9) / [9,19)</td></tr>
+        <tr><td>min đêm / ngày</td><td class="n">3 / 3</td><td class="n">3 / 3</td><td class="n pick">2 / 2</td></tr>
+      </table>
+      <div class="obs"><div class="lab">Vì sao khác</div><ul>
+        <li><b>v2 place_eps 300 m:</b> tâm stay đi theo điểm đã gom, nên các stay của cùng một nơi tản hơn. B7: 200 → 300 m dịch ít nhất (4,7% / 5,4%).</li>
+        <li><b>DBSCAN khung rộng hơn 1 giờ:</b> visit bắt đầu ngay khi vào vùng place, nên dài hơn stay ở hai đầu.</li>
+        <li><b>DBSCAN 2 đêm:</b> place gom mọi lần ghé, home trùng mốc 77% ở k = 2.</li></ul></div>
+    </div>
+    <div class="col">
+      <div class="dfn"><div class="lab">DBSCAN B2–B4 · chống nối chuỗi</div><p>% place rộng hơn 500 m theo eps × min_time. Quy tắc: với mỗi eps, lấy min_time nhỏ nhất đạt ≤ 5%.</p></div>
+      <table class="t sm">
+        <tr><th>eps \ min_time</th><th class="n">10'</th><th class="n">60'</th><th class="n">120'</th><th class="n">240'</th><th class="n">480'</th></tr>
+        <tr><td>50 m</td><td class="n">19,1%</td><td class="n pick">3,5%</td><td class="n">1,9%</td><td class="n">0,7%</td><td class="n">0,5%</td></tr>
+        <tr><td>100 m</td><td class="n">27,2%</td><td class="n">12,4%</td><td class="n">7,5%</td><td class="n pick">4,3%</td><td class="n">3,6%</td></tr>
+        <tr><td>200 m</td><td class="n">37,8%</td><td class="n">25,9%</td><td class="n">18,4%</td><td class="n">16,0%</td><td class="n">12,2%</td></tr>
+        <tr><td>300 m</td><td class="n">45,7%</td><td class="n">35,5%</td><td class="n">30,6%</td><td class="n">26,7%</td><td class="n">22,9%</td></tr>
+      </table>
+      <div class="obs"><div class="lab">Output cho thấy</div><ul>
+        <li>eps 200 / 300 m không bao giờ đạt ≤ 5%: loại.</li>
+        <li>Giữa hai ứng viên, eps 100 m / 240' có visit ≥ 6 h nhiều hơn 20% (5.155 vs 4.293), phân mảnh bằng một nửa.</li></ul></div>
+      <div class="chose"><div class="lab">⇒ Chọn</div><b>eps = 100 m, min_time = 240'</b>: một chỗ thành place khi user ở trong 100 m quanh nó tổng cộng ≥ 4 giờ.</div>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>docs/models/stay_point_v2.md</code> B7 · <code>docs/models/dbscan_v1.md</code> B2–B9 · <code>dbscan_v2.md</code></div>
+</section>
+
+<!-- ================= 19 · Kết quả holdout ================= -->
+<section class="slide" data-c="model">
+  <span class="tag">04 · Kết quả · holdout chạy một lần</span>
+  <h2>Kết quả trên holdout (47 user)</h2>
+  <div class="body" style="margin-top:6px">
+    <div class="col">
+      <table class="t">
+        <tr><th></th><th class="n">stay_point v1</th><th class="n">stay_point v2</th><th class="n">dbscan v1</th><th class="n">dbscan v2</th></tr>
+        <tr><td>Stay (visit) / ngày</td><td class="n">2,16</td><td class="n">2,08</td><td class="n">1,28</td><td class="n">1,27</td></tr>
+        <tr><td>Phân mảnh</td><td class="n">19,4%</td><td class="n">12,2%</td><td class="n good">1,8%</td><td class="n good">1,9%</td></tr>
+        <tr><td>Stay giả</td><td class="n">17,4%</td><td class="n">19,1%</td><td class="n">21,0%</td><td class="n">19,6%</td></tr>
+        <tr><td>Stay ≥ 6 h</td><td class="n">632</td><td class="n">631</td><td class="n good">820</td><td class="n">795</td></tr>
+        <tr class="pick"><td>User có home / office</td><td class="n">25 / 18</td><td class="n">25 / 19</td><td class="n">33 / 23</td><td class="n">33 / 23</td></tr>
+        <tr><td>Thời gian chạy</td><td class="n">2,0 s</td><td class="n">2,9 s</td><td class="n">5,2 s</td><td class="n">5,0 s</td></tr>
+        <tr><td>Version trên registry</td><td class="n">v1 · <b>@champion</b></td><td class="n">v2</td><td class="n">v3 · <b>@challenger</b></td><td class="n">v4</td></tr>
+      </table>
+    </div>
+    <div class="col w30">
+      <div class="obs"><div class="lab">Output cho thấy</div><ul>
+        <li>stay_point v2 giảm phân mảnh rõ (19,4% → 12,2%), đúng mục tiêu của neo động.</li>
+        <li>DBSCAN trả lời được cho <b>nhiều user hơn</b> và gần như không phân mảnh, đổi lại chạy chậm hơn ~2,5 lần.</li>
+</ul></div>
+      <div class="chose"><div class="lab">⇒ Triển khai</div>Hai model cho kết quả khác nhau trên cùng user, nên DBSCAN (<b>@challenger</b>) được đưa ra bằng <b>canary</b> bên cạnh stay_point v1 (<b>@champion</b>) thay vì chuyển hẳn.</div>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>results/data_v1/*/holdout/metrics.json</code> · <code>docs/models/*.md</code> mục Kết quả</div>
+</section>
+
+<!-- ================= 20 · Confidence ================= -->
+<section class="slide" data-c="model">
+  <span class="tag">04 · Confidence</span>
+  <h2>Confidence: nếu quan sát ở những tuần khác, model có chọn lại đúng place?</h2>
+  <div class="body" style="margin-top:10px">
+    <div class="col w40">
+      <ol class="steps">
+        <li>Gom số giờ và số đêm theo từng (tuần, place)</li>
+        <li>Bốc lại các tuần của user, có hoàn lại, đủ số tuần đang có. Làm 200 lần</li>
+        <li>Mỗi lần, chọn lại home / office theo đúng luật của model</li>
+        <li><b>confidence</b> = số lần chọn trùng place đã dự đoán / 200</li>
+      </ol>
+      <div class="callout">Bốc theo <b>tuần</b> chứ không theo ngày: các ngày trong một tuần thường giống nhau (cùng đợt công tác, cùng tuần nghỉ). Bốc theo ngày sẽ coi chúng là bằng chứng độc lập và cho confidence lạc quan quá mức.</div>
+    </div>
+    <div class="col">
+      <div class="card"><h3>Ví dụ: có một tuần về quê</h3>
+        <table class="t sm">
+          <tr><th>Tuần</th><th class="n">Place 0 (nhà riêng)</th><th class="n">Place 1 (nhà bố mẹ)</th></tr>
+          <tr><td>T1</td><td class="n">50 h / 6 đêm</td><td class="n">8 h / 1 đêm</td></tr>
+          <tr><td>T2</td><td class="n">45 h / 5 đêm</td><td class="n">16 h / 2 đêm</td></tr>
+          <tr><td>T3 (về quê)</td><td class="n">10 h / 1 đêm</td><td class="n">40 h / 5 đêm</td></tr>
+          <tr><td>T4</td><td class="n">55 h / 6 đêm</td><td class="n">0</td></tr>
+          <tr class="pick"><td>Tổng</td><td class="n">160 h → home</td><td class="n">64 h</td></tr>
+        </table>
+        <p style="font-size:15px;margin-top:8px">Place 0 chỉ thua khi tuần về quê bị bốc từ 3 lần trở lên. Duyệt hết 4⁴ cách bốc: place 0 thắng 92,6%. Code (200 lần) cho <b>0,905</b>. Nếu user sống luân phiên hai nơi thì confidence chỉ còn <b>0,73</b>.</p></div>
+      <p class="small muted">Kèm hai cột chẩn đoán: <code>regularity</code> (có về place đó đều không) và <code>margin</code> (place thứ hai có ngang ngửa không).</p>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>src/geolife/confidence.py</code> · <code>docs/confidence.md</code></div>
+</section>
+
+
+<!-- ================= 20 ================= -->
+<section class="slide" data-c="api">
+  <span class="tag">05 · API (OpenAPI 3.1)</span>
+  <h2>Bốn endpoint, một dạng lỗi chung</h2>
+  <div class="body" style="margin-top:8px">
+    <div class="col w55">
+      <table class="t sm">
+        <tr><th>Endpoint</th><th>Dùng để</th><th>Thành công</th></tr>
+        <tr><td><code>POST /v1/users/{id}/predictions</code></td><td>Chạy model ngay, trả home / office trong response. Tuỳ chọn <code>start</code>, <code>end</code></td><td>200</td></tr>
+        <tr><td><code>POST /v1/users/{id}/prediction-jobs</code></td><td>Gửi job chạy nền, cho user lớn hoặc chạy hàng loạt</td><td>202 + <code>job_id</code></td></tr>
+        <tr><td><code>GET /v1/jobs/{jobId}</code></td><td>Xem trạng thái job: queued, running, succeeded, failed</td><td>200</td></tr>
+        <tr><td><code>GET /v1/health</code></td><td>Model đã nạp chưa, đọc được dữ liệu chưa. Không cần xác thực</td><td>200 / 503</td></tr>
+      </table>
+      <table class="t sm" style="margin-top:6px">
+        <tr><th>Mã</th><th><code>error.code</code></th><th>Khi nào</th></tr>
+        <tr><td>400</td><td><code>invalid_request</code>, <code>invalid_time_range</code></td><td>Sai kiểu, thời gian thiếu offset, start ≥ end</td></tr>
+        <tr><td>404</td><td><code>user_not_found</code>, <code>no_points</code></td><td>Không có user, không có điểm trong khoảng</td></tr>
+        <tr><td>500</td><td><code>internal_error</code></td><td>Lỗi không lường trước, không lộ stack trace</td></tr>
+        <tr><td>503</td><td><code>model_unavailable</code>, <code>data_unavailable</code></td><td>Model đang nạp, không đọc được S3: thử lại sau</td></tr>
+      </table>
+    </div>
+    <div class="col">
+      <pre class="code">// 200: có điểm nhưng chỉ 1 ngày
+{ "user_id": 5, "n_points": 987,
+  "model": {"name": "stay_point", "version": 1},
+  "home":   {"abstain_reason": "no_night_stay"},
+  "office": {"abstain_reason": "insufficient_workdays"} }
+
+// 200: đủ dữ liệu
+"home": {"lat": 40.0107, "lon": 116.3219,
+         "hours": 115.43, "days": 25, "confidence": 0.55}
+
+// lỗi
+{"error": {"code": "invalid_time_range",
+           "message": "start must be before end"}}</pre>
+      <div class="callout"><b>Thiếu dữ liệu không phải lỗi:</b> model đã chạy và trả lời "chưa đủ căn cứ", nên vẫn là 200 kèm lý do. 4xx chỉ dành cho request sai.</div>
+      <p class="small muted">Version API nằm trên đường dẫn (<code>/v1</code>). Version model nằm trong trường <code>model</code> của mọi response.</p>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>docs/openapi.yaml</code> · <code>docs/api_design.md</code></div>
+</section>
+
+<!-- ================= 21 ================= -->
+<section class="slide" data-c="api">
+  <span class="tag">05 · Model registry</span>
+  <h2>MLflow registry trên Databricks, bản phát hành bất biến trên S3</h2>
+  <div class="flow" style="margin:10px 0 18px">
+    <div class="st"><b>① tuning.ipynb</b>ô cuối eval holdout rồi <code>register</code></div><div class="ar">→</div>
+    <div class="st"><b>② MLflow registry</b>Unity Catalog, một registered model <code>geolife_home_office</code></div><div class="ar">→</div>
+    <div class="st on"><b>③ Gắn alias</b><code>@champion</code> chạy thật · <code>@challenger</code> để thử</div><div class="ar">→</div>
+    <div class="st"><b>④ publish</b>sao version sang S3, ghi <code>manifest.json</code> sau cùng</div><div class="ar">→</div>
+    <div class="st"><b>⑤ Lambda</b>nạp model từ S3 lúc khởi động</div>
+  </div>
+  <div class="grid3">
+    <div class="card"><h3>Một version chứa gì</h3><p>Thư mục MLflow model gồm <b>code thuật toán</b> (<code>geolife</code>), <code>config.yaml</code> của version và signature (cột, kiểu input / output). Tag <code>algorithm</code>, <code>config_version</code> cho biết đó là model nào. Hiện có v1 stay_point v1, v2 stay_point v2, v3 dbscan v1, v4 dbscan v2.</p></div>
+    <div class="card"><h3>Lưu ở đâu</h3><p>Registry trên Databricks là nơi quản lý version và alias. Bản dùng để chạy được sao sang <code>s3://…/models/geolife_home_office/v=&lt;n&gt;/</code>, không bao giờ ghi đè, nên luôn rollback được.</p></div>
+    <div class="card hl"><h3>Vì sao tách như vậy</h3><p>Image của API <b>không chứa code thuật toán</b>, nên thêm model mới không phải build lại image. Lambda không gọi Databricks khi chạy: không phụ thuộc token hay độ sẵn sàng của Databricks, và tải từ S3 cùng region mất &lt; 1 s.</p></div>
+  </div>
+  <div class="src">Nguồn: <code>src/geolife/register.py</code>, <code>publish.py</code> · <code>README.md</code> mục Model registry</div>
+</section>
+
+<!-- ================= 22 ================= -->
+<section class="slide" data-c="aws">
+  <span class="tag">06 · AWS Lambda · kiến trúc</span>
+  <h2>Kiến trúc tổng quát</h2>
+  <svg viewBox="0 0 1170 520" style="width:100%;flex:1;margin-top:4px">
+    <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7b8496"/></marker></defs>
+    <style>.bx{rx:10;stroke-width:1.5}.lb{font-size:14px;font-weight:700;fill:#172033}.sl{font-size:12px;fill:#5b6578}.ln{stroke:#7b8496;stroke-width:1.6;fill:none;marker-end:url(#a)}.dl{stroke:#7b8496;stroke-width:1.4;fill:none;stroke-dasharray:5 4;marker-end:url(#a)}.el{font-size:11.5px;fill:#5b6578;font-weight:600}.hd{font-size:12px;font-weight:800;letter-spacing:.08em;fill:#8b93a4}</style>
+    <text class="hd" x="10" y="18">PHỤC VỤ SYNC</text>
+    <rect class="bx" x="10" y="44" width="120" height="56" fill="#f5f7fa" stroke="#cfd6e2"/><text class="lb" x="70" y="77" text-anchor="middle">Client</text>
+    <rect class="bx" x="180" y="36" width="190" height="72" fill="#e9f0ff" stroke="#9db8f5"/><text class="lb" x="275" y="62" text-anchor="middle">API Gateway (HTTP API)</text><text class="sl" x="275" y="81" text-anchor="middle">HTTPS · throttling · access log</text><text class="sl" x="275" y="97" text-anchor="middle">gọi alias live</text>
+    <path class="ln" d="M130,72 L178,72"/>
+    <rect x="420" y="26" width="330" height="190" rx="14" fill="#fff8f2" stroke="#f0b98e" stroke-width="1.5"/>
+    <text class="lb" x="436" y="50">Lambda geolife-api</text><text class="sl" x="436" y="68">FastAPI trong container image · RAM 2 GB</text>
+    <rect class="bx" x="440" y="84" width="130" height="44" fill="#fff" stroke="#f0b98e"/><text class="lb" x="505" y="111" text-anchor="middle">alias live</text>
+    <rect class="bx" x="600" y="80" width="134" height="52" fill="#fff0e6" stroke="#f0b98e"/><text class="lb" x="667" y="102" text-anchor="middle">version A</text><text class="sl" x="667" y="120" text-anchor="middle">model @champion</text>
+    <rect class="bx" x="600" y="150" width="134" height="52" fill="#fff0e6" stroke="#f0b98e"/><text class="lb" x="667" y="172" text-anchor="middle">version B</text><text class="sl" x="667" y="190" text-anchor="middle">model @challenger</text>
+    <path class="ln" d="M570,104 L598,104"/><path class="ln" d="M560,128 L598,168"/><text class="el" x="520" y="160">canary</text><text class="el" x="520" y="174">20%</text>
+    <path class="ln" d="M370,72 C395,72 400,100 438,104"/>
+    <rect class="bx" x="800" y="26" width="190" height="104" fill="#e3f5f2" stroke="#8fd3c9"/><text class="lb" x="895" y="52" text-anchor="middle">S3</text><text class="sl" x="895" y="72" text-anchor="middle">model đã phát hành</text><text class="sl" x="895" y="89" text-anchor="middle">điểm GPS: 1 file parquet/user</text><text class="sl" x="895" y="106" text-anchor="middle">baseline drift</text>
+    <rect class="bx" x="1010" y="26" width="150" height="104" fill="#f1ebff" stroke="#c3adf3"/><text class="lb" x="1085" y="60" text-anchor="middle">MLflow registry</text><text class="sl" x="1085" y="80" text-anchor="middle">Databricks</text><text class="sl" x="1085" y="98" text-anchor="middle">@champion · @challenger</text>
+    <path class="ln" d="M1010,78 L992,78"/><text class="el" x="994" y="146">publish</text>
+    <path class="dl" d="M750,90 L798,90"/><text class="el" x="752" y="82">đọc</text>
+    <rect class="bx" x="800" y="150" width="190" height="52" fill="#e3f5f2" stroke="#8fd3c9"/><text class="lb" x="895" y="173" text-anchor="middle">ECR</text><text class="sl" x="895" y="191" text-anchor="middle">container image</text>
+    <path class="dl" d="M798,176 L752,176"/>
+    <text class="hd" x="10" y="262">PHỤC VỤ ASYNC</text>
+    <rect class="bx" x="420" y="280" width="170" height="62" fill="#ffeaf0" stroke="#f3a3b6"/><text class="lb" x="505" y="306" text-anchor="middle">SQS geolife-jobs</text><text class="sl" x="505" y="325" text-anchor="middle">hàng đợi job</text>
+    <rect class="bx" x="420" y="372" width="170" height="50" fill="#ffeaf0" stroke="#f3a3b6"/><text class="lb" x="505" y="395" text-anchor="middle">DLQ</text><text class="sl" x="505" y="412" text-anchor="middle">job lỗi quá 3 lần</text>
+    <rect class="bx" x="630" y="276" width="170" height="70" fill="#fff0e6" stroke="#f0b98e"/><text class="lb" x="715" y="302" text-anchor="middle">Lambda geolife-worker</text><text class="sl" x="715" y="321" text-anchor="middle">cùng image, chạy model</text><text class="sl" x="715" y="337" text-anchor="middle">@champion</text>
+    <rect class="bx" x="850" y="280" width="170" height="62" fill="#e3f5f2" stroke="#8fd3c9"/><text class="lb" x="935" y="306" text-anchor="middle">DynamoDB</text><text class="sl" x="935" y="325" text-anchor="middle">trạng thái + kết quả job</text>
+    <path class="ln" d="M505,216 L505,278"/><text class="el" x="511" y="252">gửi job</text>
+    <path class="ln" d="M590,311 L628,311"/><path class="dl" d="M505,342 L505,370"/>
+    <path class="ln" d="M800,311 L848,311"/>
+    <path class="ln" d="M720,216 C800,240 900,240 930,278"/><text class="el" x="800" y="238">tạo / đọc job</text>
+    <text class="hd" x="10" y="460">GIÁM SÁT</text>
+    <rect class="bx" x="10" y="472" width="420" height="44" fill="#f1ebff" stroke="#c3adf3"/><text class="lb" x="220" y="499" text-anchor="middle">CloudWatch: log · metric · dashboard · alarm → SNS → email</text>
+    <rect class="bx" x="470" y="472" width="320" height="44" fill="#f1ebff" stroke="#c3adf3"/><text class="lb" x="630" y="499" text-anchor="middle">EventBridge mỗi phút → Lambda drift (PSI)</text>
+    <rect class="bx" x="830" y="472" width="330" height="44" fill="#f5f7fa" stroke="#e1e6ee"/><text class="sl" x="995" y="499" text-anchor="middle">Không VPC, không server, không tính tiền theo giờ</text>
+  </svg>
+  <div class="src">Nguồn: <code>docs/infra/lambda/overview.md</code> mục 1, 2</div>
+</section>
+
+<!-- ================= 23 ================= -->
+<section class="slide" data-c="aws">
+  <span class="tag">06 · AWS Lambda · thành phần</span>
+  <h2>Mỗi dịch vụ làm gì và vì sao chọn nó</h2>
+  <table class="t sm" style="margin-top:6px">
+    <tr><th style="width:190px">Dịch vụ</th><th>Làm gì trong dự án</th><th>Vì sao chọn</th></tr>
+    <tr><td><b>API Gateway</b> HTTP API</td><td>URL HTTPS công khai, giới hạn tốc độ, ghi access log, đổi HTTP thành event cho Lambda</td><td>Trỏ thẳng vào alias của Lambda. Tính tiền theo request, không theo giờ như load balancer</td></tr>
+    <tr><td><b>Lambda</b> geolife-api</td><td>Chạy app FastAPI (qua Mangum) từ container image arm64. Model nằm sẵn trong RAM</td><td>Không có request thì không tốn tiền. Mỗi environment xử lý một request nên request nặng không tranh RAM. Dùng image vì thư viện vượt 250 MB của gói zip</td></tr>
+    <tr><td><b>Lambda</b> geolife-worker</td><td>Cùng image, chạy job lấy từ hàng đợi</td><td>Timeout, số lượng chạy cùng lúc và quyền tách riêng khỏi API</td></tr>
+    <tr><td><b>S3</b></td><td>Model đã phát hành, điểm GPS (mỗi user một file parquet), baseline drift</td><td>Lambda đọc thẳng, không cần VPC. Đọc theo row group nên chỉ tải đúng phần cần</td></tr>
+    <tr><td><b>SQS</b> + DLQ</td><td>Hàng đợi job. Job lỗi 3 lần chuyển vào DLQ</td><td>Thấy được độ sâu hàng đợi, số lần thử, message lỗi. Lambda tự lấy message</td></tr>
+    <tr><td><b>DynamoDB</b></td><td>Trạng thái và kết quả của job, tự xoá sau 7 ngày (TTL)</td><td>Ghi có điều kiện chặn xử lý trùng. On-demand, không tốn tiền khi rảnh</td></tr>
+    <tr><td><b>ECR</b></td><td>Lưu container image, tag theo git commit, không cho ghi đè</td><td>Biết chính xác code nào đang chạy</td></tr>
+    <tr><td><b>CloudWatch</b> + SNS</td><td>Log, metric của app, dashboard, alarm gửi email</td><td>Metric tách được theo từng version đang chạy</td></tr>
+    <tr><td><b>EventBridge Scheduler</b></td><td>Mỗi phút gọi Lambda drift so dự đoán gần đây với baseline</td><td>Chạy theo lịch mà không cần server</td></tr>
+  </table>
+  <div class="src">Nguồn: <code>docs/infra/lambda/overview.md</code> mục 2, 6 · <code>async/async_jobs.md</code> mục 2</div>
+</section>
+
+<!-- ================= 24 ================= -->
+<section class="slide" data-c="aws">
+  <span class="tag">06 · AWS Lambda · luồng sync</span>
+  <h2>Một request đi qua hệ thống như thế nào</h2>
+  <p class="sub">Ví dụ: <code>POST /v1/users/5/predictions?start=2009-01-01T00:00:00Z</code></p>
+  <div class="body">
+    <div class="col w55">
+      <ol class="steps">
+        <li><b>API Gateway</b> kết thúc TLS, kiểm giới hạn tốc độ (vượt thì trả 429, request không tới Lambda), đóng gói request thành event JSON và gọi alias <code>live</code>, chờ tối đa 30 s.</li>
+        <li><b>Lambda</b> đổi alias thành một version. Khi đang canary, mỗi lần gọi được chia ngẫu nhiên 80/20 giữa version của champion và challenger.</li>
+        <li>Tìm một <b>environment</b> đang rảnh của version đó. Có thì dùng luôn (warm). Không có thì dựng container mới và chạy pha init: import thư viện, tải model từ S3, nạp vào RAM (cold start).</li>
+        <li><b>Mangum</b> đổi event thành request ASGI. <b>FastAPI</b> khớp route, kiểm <code>user_id</code> và <code>start</code>.</li>
+        <li>Đọc S3: <code>HEAD</code> file của user 5 (không có thì 404), đọc footer parquet, chỉ tải các row group có điểm từ <code>start</code> trở đi.</li>
+        <li>Chạy model: stay → place → home / office → JSON. Trả về qua Mangum và API Gateway.</li>
+      </ol>
+    </div>
+    <div class="col">
+      <div class="card"><h3>Warm và cold</h3>
+        <div class="tl" style="margin:6px 0 4px"><div style="width:100%;background:#0f8f83">warm: user trung vị ~0,25 s</div></div>
+        <div class="tl" style="margin:8px 0 4px"><div style="width:85%;background:#c56a06">pha init ~8,5 s</div><div style="width:15%;background:#0f8f83">req</div></div>
+        <p class="small">Pha init chạy <b>một lần cho mỗi environment</b>. Model ở lại trong RAM cho mọi request sau, nên phần lớn request là warm.</p></div>
+      <div class="card"><h3>Lỗi rơi ở khâu nào</h3>
+        <table class="t sm">
+          <tr><td>Vượt tốc độ</td><td>API Gateway → 429</td></tr>
+          <tr><td>Hết chỗ chạy</td><td>Lambda → 503</td></tr>
+          <tr><td>Tham số sai</td><td>FastAPI → 400</td></tr>
+          <tr><td>Không có user</td><td>FastAPI → 404</td></tr>
+          <tr><td>S3 / model lỗi</td><td>FastAPI → 503</td></tr>
+        </table></div>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>src/geolife_api/lambda_handlers.py</code> · <code>docs/infra/lambda/serving/request_flow.md</code></div>
+</section>
+
+<!-- ================= 25 ================= -->
+<section class="slide" data-c="aws">
+  <span class="tag">06 · AWS Lambda · tham số</span>
+  <h2>Các giới hạn tải, nghĩa là gì và vì sao đặt số đó</h2>
+  <div class="prm" style="margin-top:8px">
+    <div class="p"><span class="nm">Throttling của API Gateway</span> · <span class="v">30 req/s, burst 60</span>
+      <p>Token bucket: xô chứa tối đa 60 token, nạp thêm 30 token mỗi giây, mỗi request lấy một token. <i>Ví dụ: bắn 100 request cùng lúc thì 60 qua, 40 nhận 429; sau đó mỗi giây qua thêm 30.</i> URL là công khai nên đây là lớp chặn đầu tiên.</p></div>
+    <div class="p"><span class="nm">Reserved concurrency (API)</span> · <span class="v">30</span>
+      <p>Tối đa 30 environment chạy cùng lúc. Vượt thì Lambda trả 503 ngay, không chạy code. Concurrency ≈ số request/giây × thời gian một request. <i>Ví dụ: user trung vị 0,4 s thì 30 req/s chỉ cần &lt; 15 environment; user lớn nhất 4,5 s thì 30 environment chỉ chịu được ~6–7 req/s.</i></p></div>
+    <div class="p"><span class="nm">Timeout của function</span> · <span class="v">29 s</span>
+      <p>API Gateway chỉ chờ 30 s. Request nặng nhất khi warm chạy ~4,5 s, nên còn dư nhiều cho cold start và đọc S3 chậm.</p></div>
+    <div class="p"><span class="nm">RAM</span> · <span class="v">2 048 MB ≈ 1,15 vCPU</span>
+      <p>Lambda cấp CPU theo RAM. Request lớn nhất dùng ~1,5 GB. Con số này được chọn bằng đo đạc (xem phần đo).</p></div>
+    <div class="p"><span class="nm">Worker maximum concurrency</span> · <span class="v">10</span>
+      <p>Tối đa 10 worker cùng lúc, thấp hơn API (30). Khi job dồn, job chờ trong hàng đợi thay vì chiếm chỗ chạy của API. Đây cũng là trần chi phí của worker.</p></div>
+    <div class="p"><span class="nm">Tạm dừng khẩn cấp</span> · <span class="v">reserved = 0</span>
+      <p><code>make aws-pause</code> đặt concurrency về 0 và tắt việc lấy message: mọi request nhận 503 ngay, job đã gửi nằm lại trong hàng đợi. Trần chi phí khi bị gọi liên tục: 30 × 2 GB ≈ 2,9 USD/giờ.</p></div>
+  </div>
+  <div class="src">Nguồn: <code>docs/infra/lambda/knowledges.md</code> mục 11, 12 · <code>overview.md</code> mục 2, 7</div>
+</section>
+
+<!-- ================= 26 ================= -->
+<section class="slide" data-c="aws">
+  <span class="tag">06 · AWS Lambda · luồng async</span>
+  <h2>Job bất đồng bộ: gửi, xếp hàng, chạy, đọc kết quả</h2>
+  <div class="body" style="margin-top:6px">
+    <div class="col w55">
+      <ol class="steps">
+        <li>Client gửi <code>POST /v1/users/5/prediction-jobs</code>. API kiểm tham số và user có tồn tại (sai thì trả lỗi ngay, không tạo job).</li>
+        <li>API ghi job <code>queued</code> vào DynamoDB, gửi <code>{"job_id"}</code> vào SQS, trả <b>202</b> kèm <code>job_id</code>. API không cần model để nhận job.</li>
+        <li>SQS gọi worker, mỗi lần một job. Worker <b>claim</b> job bằng ghi có điều kiện <code>queued → running</code>, đọc điểm, chạy model.</li>
+        <li>Worker ghi <code>succeeded</code> + kết quả (hoặc <code>failed</code> + lỗi). Client poll <code>GET /v1/jobs/{id}</code> tới khi xong.</li>
+      </ol>
+      <pre class="code" style="margin-top:4px">{"job_id": "3f6c1b0e-…", "status": "succeeded", "attempts": 1,
+ "created_at":  "…T03:00:00.123Z",
+ "started_at":  "…T03:00:00.410Z",    // chờ hàng đợi 0,29 s
+ "finished_at": "…T03:00:01.152Z",    // chạy model 0,74 s
+ "result": {"user_id": 5, "home": {…}, "office": {…}}}</pre>
+    </div>
+    <div class="col">
+      <table class="t sm">
+        <tr><th>Tham số</th><th>Giá trị · lý do</th></tr>
+        <tr><td>Timeout worker</td><td><b>120 s</b>: không bị giới hạn 30 s như sync</td></tr>
+        <tr><td>Visibility timeout</td><td><b>720 s</b> = 6 × timeout: message không hiện lại khi worker còn chạy</td></tr>
+        <tr><td>Số lần nhận tối đa</td><td><b>3</b>, chờ 30 s rồi 60 s giữa các lần. Hết 3 lần thì vào DLQ</td></tr>
+        <tr><td><code>batch_size</code></td><td><b>1</b>: lỗi của job này không làm job khác bị giao lại</td></tr>
+        <tr><td>Claim lại job kẹt</td><td><b>150 s</b> &gt; timeout: lần chạy cũ chắc chắn đã dừng</td></tr>
+        <tr><td>TTL của job</td><td><b>7 ngày</b>, DynamoDB tự xoá</td></tr>
+      </table>
+      <div class="callout"><b>Chống chạy trùng:</b> SQS giao "ít nhất một lần". Mọi bước ghi đều kèm điều kiện trên <code>status</code> và <code>attempts</code>, nên một message bị giao hai lần thì model vẫn chỉ chạy một lần.</div>
+      <p class="small muted">Lỗi input (<code>no_points</code>) thì failed ngay, không thử lại. Lỗi tạm thời (S3, model) thì về queued và thử lại.</p>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>src/geolife_api/jobs/</code> · <code>docs/infra/lambda/async/async_jobs.md</code> · ví dụ từ <code>docs/openapi.yaml</code></div>
+</section>
+
+<!-- ================= 27 ================= -->
+
+<!-- ================= 28 ================= -->
+<section class="slide" data-c="aws">
+  <span class="tag">06 · AWS Lambda · giám sát</span>
+  <h2>Alarm: mỗi phút CloudWatch kiểm tra một lần, vượt ngưỡng thì gửi email</h2>
+  <div class="flow" style="margin:2px 0 6px">
+    <div class="st"><b>Dòng log dự đoán</b>model version, tóm tắt input, output, thời gian</div><div class="ar">→</div>
+    <div class="st"><b>Metric</b>CloudWatch tách từ log (EMF), cộng metric có sẵn của dịch vụ</div><div class="ar">→</div>
+    <div class="st"><b>Alarm</b>mỗi phút một điểm dữ liệu, so với ngưỡng</div><div class="ar">→</div>
+    <div class="st on"><b>SNS → email</b>khi chuyển sang ALARM và khi về OK</div>
+  </div>
+  <table class="t sm">
+    <tr><th style="width:15%">Alarm</th><th style="width:22%">Kêu khi</th><th style="width:31%">Vì sao ngưỡng này</th><th>Nhận email thì làm gì</th></tr>
+    <tr class="grp"><td colspan="4">API đồng bộ: người dùng đang chờ response</td></tr>
+    <tr><td><b>Latency p95</b><br><span class="muted">thời gian trả lời của API</span></td><td>p95 &gt; <b>10 s</b> ở ít nhất <b>3 trong 5 phút</b> liền</td><td>Bình thường p95 ~2 s, user nặng nhất 4–7 s. 10 s chừa chỗ cho vài request chậm, vẫn xa trần 30 s của API Gateway</td><td>Xem thời gian theo model version: chỉ bản canary chậm thì giảm tỉ lệ canary, cả hai chậm thì xem concurrency và cold start</td></tr>
+    <tr><td><b>Tỉ lệ 5xx</b><br><span class="muted">request lỗi phía server</span></td><td>5xx / tổng &gt; <b>1%</b> ở <b>2 trong 3 phút</b>; chỉ tính phút có ≥ 5 request</td><td>Khi bình thường không có 5xx. Phải ≥ 5 request để 1 lỗi trên 2 request không bị tính thành 50%</td><td>Đọc log lỗi của function. Đi cùng throttle thì là hết concurrency</td></tr>
+    <tr><td><b>Throttle</b><br><span class="muted">request bị từ chối</span></td><td><b>&gt; 0</b> trong 1 phút</td><td>Request bị từ chối mà code không hề chạy, nên chỉ cần 1 lần là đã đáng báo</td><td>Có đang tạm dừng khẩn cấp không? Nếu không thì tải đã vượt 30 concurrency</td></tr>
+    <tr><td><b>Lỗi function</b><br><span class="muted">exception, timeout, hết RAM</span></td><td><b>&gt; 0</b> trong 1 phút</td><td>Lỗi theo contract (400, 404) không tính, nên chỉ còn lỗi thật</td><td>Xem dòng <code>REPORT</code> và stack trace trong log</td></tr>
+    <tr class="grp"><td colspan="4">Job bất đồng bộ: không ai chờ, nên phải tự phát hiện job bị kẹt</td></tr>
+    <tr><td><b>Job cũ nhất</b><br><span class="muted">tuổi message lâu nhất trong queue</span></td><td>&gt; <b>600 s</b>, <b>2 phút</b> liền</td><td>Job nặng nhất chạy dưới 10 s, worker chạy 10 job cùng lúc. Chờ 10 phút nghĩa là worker đã ngừng hoặc quá tải</td><td>Worker đang bị tạm dừng, hoặc job dồn quá sức 10 worker</td></tr>
+    <tr><td><b>DLQ</b><br><span class="muted">queue chứa job hỏng</span></td><td>Có <b>≥ 1</b> message</td><td>Vào DLQ nghĩa là job đã thất bại đủ 3 lần thử</td><td>Đọc message đó và log của job</td></tr>
+  </table>
+  <div class="callout" style="margin-top:8px;font-size:14.5px;padding:7px 12px"><b>"3 trong 5 phút":</b> mỗi phút một điểm dữ liệu; kêu khi 5 phút gần nhất có ≥ 3 phút vượt ngưỡng, nên một phút chậm lẻ tẻ không báo động. Phút không có request thì coi là bình thường.</div>
+  <div class="src">Nguồn: <code>docs/infra/lambda/monitoring/monitoring.md</code> mục 4 · ngưỡng latency từ <code>serving/sizing.md</code></div>
+</section>
+
+<!-- ================= 28b ================= -->
+<section class="slide" data-c="aws">
+  <span class="tag">06 · AWS Lambda · drift</span>
+  <h2>Drift: báo khi dữ liệu đổi, không phải khi hệ thống lỗi</h2>
+  <div class="body" style="margin-top:6px">
+    <div class="col w45">
+      <div class="card"><h3>Vì sao cần</h3><p>Các alarm ở slide trước chỉ báo hệ thống chậm, lỗi hoặc quá tải. Model có thể trả 200 rất nhanh mà kết quả vẫn sai, vì input đã khác dữ liệu lúc làm model. Không có nhãn thật nên không đo được độ đúng. Thay vào đó, ta đo xem <b>phân bố</b> của input và output có đổi không.</p></div>
+      <div class="card hl"><h3>Cách tính PSI</h3>
+        <p class="mono" style="margin:4px 0">PSI = Σ (aᵢ − bᵢ) · ln(aᵢ / bᵢ)</p>
+        <p class="small">Chia mỗi trường thành 10 bin theo phân vị của baseline. b: tỉ lệ ở baseline, a: tỉ lệ ở cửa sổ đang xét. Phân bố giống nhau thì PSI ≈ 0.</p>
+        <table class="t sm" style="margin-top:6px">
+          <tr><th>PSI</th><th>Ý nghĩa theo quy ước</th></tr>
+          <tr><td>&lt; 0,1</td><td>Không đổi</td></tr>
+          <tr><td>0,1–0,2</td><td>Đổi vừa</td></tr>
+          <tr class="pick"><td>&gt; 0,2</td><td>Đổi đáng kể → alarm</td></tr>
+        </table></div>
+    </div>
+    <div class="col">
+      <table class="t sm">
+        <tr><th style="width:30%">Thành phần</th><th>Cách làm và lý do</th></tr>
+        <tr><td><b>Trường được so</b></td><td>Input: số điểm, số ngày, khoảng lấy mẫu, tỉ lệ điểm ban đêm, bán kính di chuyển. Output: tỉ lệ abstain và confidence của home / office</td></tr>
+        <tr><td><b>Baseline</b></td><td>Mỗi model version một baseline, lấy từ log của chính version đó, vì cùng input mà <code>stay_point</code> và <code>dbscan</code> abstain khác nhau</td></tr>
+        <tr><td><b>Chu kỳ / cửa sổ</b></td><td>Lambda chạy <b>mỗi phút</b> (EventBridge), đọc log của <b>5 phút</b> gần nhất. Một đợt traffic dài dưới 1 phút nên 5 phút chứa trọn một đợt</td></tr>
+        <tr><td><b>Số mẫu tối thiểu</b></td><td>Mẫu nhỏ thì PSI vẫn &gt; 0 dù phân bố không đổi. Chỉ so khi nhiễu dự kiến ≤ 0,05 (một phần tư ngưỡng); thiếu mẫu thì bỏ trường đó</td></tr>
+        <tr><td><b>Kêu khi</b></td><td>PSI lớn nhất trong các trường &gt; <b>0,2</b>, chỉ cần <b>1 phút</b>: một lần chạy đã gộp cả cửa sổ 5 phút</td></tr>
+        <tr><td><b>Không đo được</b></td><td>Concept drift (quan hệ input → nhãn đổi), vì không có nhãn</td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>src/geolife_api/monitoring/drift.py</code> · <code>docs/infra/lambda/monitoring/drift.md</code> mục 1–5</div>
+</section>
+
+<!-- ================= 29 ================= -->
+<section class="slide" data-c="aws">
+  <span class="tag">06 · Đo trên AWS · 1</span>
+  <h2>Đo để chọn RAM cho function</h2>
+  <div class="meas" style="margin-top:8px">
+    <div class="box q"><h4>Câu hỏi</h4><p>Cần bao nhiêu RAM? Lambda cấp CPU theo RAM (1 769 MB = 1 vCPU), nên thêm RAM có làm model chạy nhanh hơn không?</p></div>
+    <div class="box"><h4>Cách đo</h4><p>Ba user đại diện: trung vị (83, 35 nghìn điểm), p90 (14, 388 nghìn), lớn nhất (153, 2,16 triệu). Mỗi mức RAM là một Lambda version riêng, cùng image và model. Environment đã warm, mỗi user gọi 4 lần sau một lần bỏ đi. Đọc dòng <code>REPORT</code> trong log: <code>durationMs</code>, <code>maxMemoryUsedMB</code>.</p></div>
+    <div class="box"><h4>Kết quả</h4>
+      <table class="t sm">
+        <tr><th>User</th><th class="n">1 769 MB</th><th class="n">2 048 MB</th><th class="n">3 008 MB</th></tr>
+        <tr><td>83</td><td class="n">0,24–0,28 s</td><td class="n">0,21–0,29 s</td><td class="n">0,23–0,29 s</td></tr>
+        <tr><td>14</td><td class="n">0,69–0,91 s</td><td class="n">0,68–0,83 s</td><td class="n">0,66–0,87 s</td></tr>
+        <tr><td>153</td><td class="n">4,23–4,73 s</td><td class="n">4,17–4,60 s</td><td class="n">4,09–4,62 s</td></tr>
+        <tr><td>RAM max (153)</td><td class="n">1 514 MB</td><td class="n">1 506 MB</td><td class="n">1 498 MB</td></tr>
+      </table></div>
+    <div class="box mean"><h4>Ý nghĩa → quyết định</h4><p>Ba mức RAM cho <b>cùng thời gian</b>: model chạy trên một nhân, và từ 1 769 MB đã đủ một vCPU. RAM chỉ cần chứa request lớn nhất (~1,5 GB). Chọn <b>2 048 MB</b>: dư 500 MB. 1 769 MB chỉ dư ~250 MB trong khi RAM của cùng user dao động hơn 100 MB giữa các lần đo. 3 008 MB đắt hơn 47% mà không nhanh hơn. Load test sau đó thấy đỉnh 1 826 MB, vẫn vừa.</p></div>
+  </div>
+  <div class="src">Nguồn: <code>measure_aws/measure_lambda_latency.py</code> · <code>docs/infra/lambda/serving/sizing.md</code> L2, Kết luận</div>
+</section>
+
+<!-- ================= 30 ================= -->
+<section class="slide" data-c="aws">
+  <span class="tag">06 · Đo trên AWS · 2</span>
+  <h2>Đo cold start và sửa lỗi init quá trần 10 giây</h2>
+  <div class="meas" style="margin-top:8px">
+    <div class="box"><h4>Cách đo</h4><p>Chuyển alias <code>live</code> sang một Lambda version mới để mọi environment đều phải dựng lại, rồi gửi <b>6 request đồng thời</b> (user 83). Handler ghi thời gian từng phần trong pha init. Đọc thêm <code>initDurationMs</code> trong dòng <code>REPORT</code>.</p>
+      <table class="t sm" style="margin-top:6px">
+        <tr><td>Import thư viện API</td><td class="n">2,2–3,3 s</td></tr>
+        <tr><td>Tải model từ S3</td><td class="n">0,8–1,0 s</td></tr>
+        <tr><td>Nạp model (sklearn, numba…)</td><td class="n">3,1–4,6 s</td></tr>
+        <tr><td>Chạy thử (numba biên dịch)</td><td class="n">0,6–1,0 s</td></tr>
+      </table></div>
+    <div class="box"><h4>Kết quả</h4><p>Pha init mất <b>7–10 s ở mọi mức RAM</b>, sát trần 10 s của Lambda. Ở 2 048 MB, một lần đo có <b>3/6</b> init quá trần. Khi đó Lambda chạy lại toàn bộ init trong request, client chờ 17–18 s. Lần deploy đầu tiên (image chưa được cache) init lại quá 29 s, client nhận <b>503</b>.</p>
+      <div class="tl" style="margin-top:8px"><div style="width:52%;background:#c62a2a">init 10 s → bị dừng</div><div style="width:36%;background:#e2823b">init lại 6–7 s</div><div style="width:12%;background:#7b8496">req</div></div></div>
+    <div class="box q"><h4>Giải pháp</h4><p>Nạp model ở <b>thread nền</b>. Pha init tự kết thúc sau 8,5 s dù model đã xong hay chưa, nên không bao giờ chạm trần. Phần còn lại chuyển sang request đầu (0,5–3,2 s).</p>
+      <div class="tl" style="margin-top:8px"><div style="width:30%;background:#2563eb">import</div><div style="width:55%;background:#0f8f83">chờ thread tối đa 8,5 s</div><div style="width:15%;background:#7042d8">chờ nốt</div></div></div>
+    <div class="box mean"><h4>Đo lại → ý nghĩa</h4>
+      <table class="t sm">
+        <tr><th></th><th class="n">Trước</th><th class="n">Sau</th></tr>
+        <tr><td>Init quá trần</td><td class="n bad">3/6</td><td class="n good">0/10</td></tr>
+        <tr><td>Request đầu, image mới</td><td class="n">17–18 s / 503</td><td class="n good">10,1–12,9 s</td></tr>
+        <tr><td>Request warm</td><td class="n">không đổi</td><td class="n">không đổi</td></tr>
+      </table>
+      <p class="small" style="margin-top:6px">Thêm RAM không giải quyết được vì import và nạp model chạy trên một luồng.</p></div>
+  </div>
+  <div class="src">Nguồn: <code>docs/infra/lambda/serving/sizing.md</code> L1, L3 · <code>knowledges.md</code> mục 19, 20</div>
+</section>
+
+<!-- ================= 31 ================= -->
+<section class="slide" data-c="aws">
+  <span class="tag">06 · Đo trên AWS · 3</span>
+  <h2>Load test: dùng sync hay async?</h2>
+  <div class="body" style="margin-top:4px">
+    <div class="col w55">
+      <div class="box" style="padding:10px 14px"><h4>Cách đo</h4><p style="font-size:14.5px">Locust gửi tải vào API thật. Hai nhóm user: <b>nhẹ</b> (8 user quanh trung vị) và <b>nặng</b> (19 user từ p90 trở lên). Mỗi nhóm chạy 1, 5, 20 user ảo, mỗi mức 60 s. Sync đo thời gian ở client. Async đo bằng mốc thời gian của job (chờ hàng đợi, chạy), client poll mỗi 1 s. Thêm một lần <b>gửi dồn 100 request nặng cùng lúc</b>.</p></div>
+      <img class="fig" src="../docs/infra/lambda/images/sync_vs_async_latency.png" alt="Sync vs async latency">
+      <div class="figcap">p50 / p95 tới khi có kết quả theo số user đồng thời</div>
+    </div>
+    <div class="col">
+      <div class="box"><h4>Kết quả</h4>
+        <table class="t sm">
+          <tr><th></th><th class="n">Sync</th><th class="n">Async</th></tr>
+          <tr><td>Nhẹ, 20 user: p50</td><td class="n">0,27 s</td><td class="n">0,23 s (server) · 1,17 s (client)</td></tr>
+          <tr><td>Nhẹ, 20 user: throughput</td><td class="n">30,6 req/s, 22% bị 429</td><td class="n">15,4 job/s</td></tr>
+          <tr><td>Nặng, 20 user: throughput</td><td class="n">9,9 req/s</td><td class="n">5,1 job/s (10 worker)</td></tr>
+          <tr class="pick"><td>Gửi dồn 100: có kết quả</td><td class="n bad">30, còn 70 × 503</td><td class="n good">100, xong sau 24 s</td></tr>
+        </table></div>
+      <div class="box mean"><h4>Ý nghĩa</h4><p>Trong giới hạn, sync nhanh hơn với người dùng vì async phải chờ lần poll kế tiếp. Sync bị chặn đúng ở throttling (30 req/s) và reserved concurrency (30). Khi vượt giới hạn, <b>sync từ chối, async xếp hàng</b> và không mất job. Kết luận: người dùng đang chờ trên màn hình thì dùng sync; user lớn, chạy hàng loạt hay tải dồn thì dùng async.</p></div>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>measure_aws/load_test.py</code>, <code>locustfile.py</code> · <code>docs/infra/lambda/async/sync_vs_async.md</code></div>
+</section>
+
+<!-- ================= 32 ================= -->
+<section class="slide" data-c="aws">
+  <span class="tag">06 · Đo trên AWS · 4</span>
+  <h2>Kiểm chứng canary và thời gian alarm phát hiện sự cố</h2>
+  <div class="body" style="margin-top:6px">
+    <div class="col">
+      <div class="box"><h4>Canary: cách đo</h4><p>Gửi tuần tự 100 request cho 100 user khác nhau qua API. Mỗi request được ghép với version đã chạy nó: <code>requestId</code> trong access log → dòng <code>REPORT</code> của version đó. Kiểm ba điều kiện chốt: tỉ lệ nằm trong ±3 sai số chuẩn, version mới không có 5xx, p95 warm không quá 1,5 lần version cũ.</p></div>
+      <table class="t sm">
+        <tr><th>Model</th><th class="n">Request</th><th class="n">5xx</th><th class="n">p50 warm</th><th class="n">p95 warm</th></tr>
+        <tr><td>stay_point v1 (cũ)</td><td class="n">80</td><td class="n">0</td><td class="n">0,43 s</td><td class="n">1,79 s</td></tr>
+        <tr><td>dbscan v1 (mới)</td><td class="n">20</td><td class="n">0</td><td class="n">0,46 s</td><td class="n">2,17 s</td></tr>
+      </table>
+      <div class="box mean"><h4>Ý nghĩa</h4><p>Alias chia đúng 80/20, model mới không lỗi, chậm hơn 1,2 lần (dưới ngưỡng 1,5): đủ điều kiện chốt. Đặt trọng số về 0 thì 30 request sau đều vào bản cũ.</p></div>
+    </div>
+    <div class="col">
+      <div class="box"><h4>Alarm: cách đo</h4><p>Đang có tải thật, chạy <code>make aws-pause</code> để mô phỏng sự cố (mọi request nhận 503), sau đó <code>aws-resume</code>. Ghi lại thời điểm từng alarm đổi trạng thái và gửi email.</p></div>
+      <table class="t sm">
+        <tr><th>Sự kiện</th><th class="n">Sau khi xảy ra</th></tr>
+        <tr><td>Alarm throttle → ALARM, gửi email</td><td class="n"><b>32 s</b></td></tr>
+        <tr><td>Alarm tỉ lệ 5xx → ALARM</td><td class="n">114 s</td></tr>
+        <tr><td>Hai alarm về OK sau resume</td><td class="n">93 s / 176 s</td></tr>
+        <tr><td>Dòng log / metric đọc được sau</td><td class="n">~13 s / ~11 s</td></tr>
+      </table>
+      <div class="box mean"><h4>Ý nghĩa</h4><p>Sự cố được báo trong khoảng <b>0,5–2 phút</b>. Độ trễ chủ yếu do log và metric về CloudWatch mất 10–15 s, cộng chu kỳ đánh giá 1 phút của alarm.</p></div>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>scripts/canary_check.py</code>, <code>measure_aws/monitoring.ipynb</code> · <code>deploy_strategies.md</code> mục 7 · <code>monitoring.md</code> M2, M5</div>
+</section>
+
+<!-- ================= 33 ================= -->
+<section class="slide" data-c="aws">
+  <span class="tag">06 · Đo trên AWS · 5</span>
+  <h2>Mô phỏng drift trên dữ liệu tĩnh: alarm có kêu đúng lúc không?</h2>
+  <div class="body" style="margin-top:6px">
+    <div class="col w45">
+      <div class="box"><h4>Cách đo</h4><p>Mỗi request là "dự đoán cho user u từ 14 ngày [start, end)". Chia ngẫu nhiên các khoảng 14 ngày thành hai nửa cùng phân bố: <b>nửa A</b> (725 request) dựng baseline, <b>nửa B</b> (772 request) làm traffic. Thứ tự gửi được xáo trộn. Hai bản dữ liệu biến đổi của mỗi user:</p>
+        <p style="margin-top:6px"><code>sensor</code>: giữ ngẫu nhiên 50% số điểm, thêm nhiễu 50 m (thiết bị ghi thưa hơn).<br><code>shift</code>: dời mọi điểm 12 giờ (lịch sinh hoạt đảo ngày đêm).</p></div>
+      <table class="t sm">
+        <tr><th>Kịch bản</th><th class="n">PSI lớn nhất</th><th class="n">Alarm</th></tr>
+        <tr><td>Không biến đổi (nửa B)</td><td class="n good">0,035</td><td class="n">không kêu</td></tr>
+        <tr><td><code>sensor</code></td><td class="n bad">0,821 · khoảng lấy mẫu</td><td class="n">sau 116 s</td></tr>
+        <tr><td><code>shift</code></td><td class="n bad">1,117 · tỉ lệ điểm đêm</td><td class="n">sau 100 s</td></tr>
+      </table>
+    </div>
+    <div class="col">
+      <img class="fig" src="../docs/infra/lambda/images/drift_psi.png" alt="DriftPSI theo thời gian">
+      <div class="figcap">PSI theo model version trong hai kịch bản. Đường đứt là ngưỡng alarm 0,2</div>
+      <div class="box mean"><h4>Ý nghĩa</h4><p>Traffic bình thường cho PSI cách xa ngưỡng, còn drift thật được báo trong <b>~2 phút</b> và chỉ ra <b>đúng trường bị đổi</b>. Giới hạn: chỉ đổi nhóm user (không biến đổi dữ liệu) cũng đẩy PSI lên 0,13. Nhận email drift thì phải hỏi trước "traffic có đổi nguồn không?".</p></div>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>measure_aws/drift.ipynb</code> · <code>docs/infra/lambda/monitoring/drift.md</code> mục 6, D3–D7</div>
+</section>
+
+<!-- ================= 34 ================= -->
+
+</div>
+<div id="nav"><button id="prev" aria-label="Slide trước">←</button><button id="next" aria-label="Slide sau">→</button></div>
+<script>
+(function(){
+  const slides=[...document.querySelectorAll('.slide')];
+  const N=slides.length;
+  slides.forEach((s,i)=>{const d=document.createElement('div');d.className='pn';d.textContent=(i+1)+' / '+N;s.appendChild(d);});
+  let cur=0;
+  function fit(){const sc=Math.min(window.innerWidth/1320,window.innerHeight/760);slides.forEach(s=>s.style.transform='scale('+sc+')');}
+  function go(i){cur=Math.max(0,Math.min(N-1,i));slides.forEach((s,k)=>s.classList.toggle('active',k===cur));
+    document.getElementById('bar').style.width=((cur+1)/N*100)+'%';
+    try{history.replaceState(null,'','#'+(cur+1));}catch(e){}}
+  document.addEventListener('keydown',e=>{
+    if(['ArrowRight','PageDown',' ','ArrowDown'].includes(e.key)){e.preventDefault();go(cur+1);}
+    else if(['ArrowLeft','PageUp','ArrowUp'].includes(e.key)){e.preventDefault();go(cur-1);}
+    else if(e.key==='Home')go(0); else if(e.key==='End')go(N-1);
+    else if(e.key==='f'){document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();}});
+  document.getElementById('prev').onclick=()=>go(cur-1);
+  document.getElementById('next').onclick=()=>go(cur+1);
+  let x0=null;document.addEventListener('touchstart',e=>{x0=e.touches[0].clientX},{passive:true});
+  document.addEventListener('touchend',e=>{if(x0===null)return;const dx=e.changedTouches[0].clientX-x0;if(Math.abs(dx)>50)go(cur+(dx<0?1:-1));x0=null;});
+  window.addEventListener('resize',fit);
+  window.addEventListener('hashchange',()=>{const n=(parseInt(location.hash.slice(1))||1)-1;if(n!==cur)go(n);});
+  fit();go((parseInt(location.hash.slice(1))||1)-1);
+})();
+</script>
+</body>
+</html>
