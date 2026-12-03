@@ -97,6 +97,16 @@ table.t.sm{font-size:14px} table.t.sm td,table.t.sm th{padding:5px 7px}
 #nav button{width:38px;height:38px;border-radius:50%;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:16px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.08)}
 #bar{position:fixed;left:0;top:0;height:4px;background:var(--indigo);transition:width .25s;z-index:5}
 svg text{font-family:"Be Vietnam Pro",system-ui,sans-serif}
+/* Print/PDF: one 1280x720 page per slide, navigation hidden, script-applied scaling ignored. */
+@page{size:1280px 720px;margin:0}
+@media print{
+  html,body{height:auto;overflow:visible;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #stage{position:static;display:block}
+  #nav,#bar{display:none}
+  .slide{display:flex;position:relative;transform:none!important;border-radius:0;box-shadow:none;
+    break-after:page;page-break-after:always}
+  .slide:last-of-type{break-after:auto;page-break-after:auto}
+}
 
 /* v2 additions */
 .chain{display:grid;grid-template-columns:1fr 26px 1fr 26px 1fr;align-items:stretch;gap:0}
@@ -162,7 +172,7 @@ pre.code{font-family:"JetBrains Mono",monospace;font-size:13.5px;line-height:1.5
     <span class="pill">EDA</span><span class="pill">Preprocess</span><span class="pill">stay_point · DBSCAN</span>
     <span class="pill">OpenAPI</span><span class="pill">MLflow registry</span><span class="pill">Lambda · API Gateway · S3</span><span class="pill">SQS · DynamoDB</span><span class="pill">CloudWatch · Drift</span>
   </div>
-  <p class="meta">Nguyen Dat</p>
+  <p class="meta">Nguyễn Tất Đạt</p>
 </section>
 
 <!-- ================= 2 ================= -->
