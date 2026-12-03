@@ -21,7 +21,7 @@ resource "aws_dynamodb_table" "jobs" {
   }
 }
 
-# Message nhận quá job_max_receives lần (worker lỗi tạm thời mãi, hoặc bị dừng giữa chừng) chuyển vào đây để xem lại.
+# Message nhận quá job_max_receives + 1 lần (worker lỗi tạm thời mãi, hoặc bị dừng giữa chừng) chuyển vào đây để xem lại.
 resource "aws_sqs_queue" "jobs_dlq" {
   name                      = "${local.name}-jobs-dlq"
   message_retention_seconds = 14 * 86400
@@ -30,13 +30,16 @@ resource "aws_sqs_queue" "jobs_dlq" {
 # Visibility timeout gấp 6 lần timeout của worker, theo khuyến nghị của AWS cho Lambda đọc SQS: message không hiện lại
 # trong lúc worker còn chạy, kể cả khi event source mapping thử lại lần gọi bị throttle.
 # Worker lỗi tạm thời thì tự đặt lại visibility để lần thử sau đến sớm hơn (job_retry_delay_s).
+# maxReceiveCount dư một lần so với số lần chạy: lần nhận dư đó worker không chạy model mà ghi job failed
+# (worker_crashed) nếu không lần nào ghi được kết quả, rồi message mới vào DLQ. Không có lần này thì worker bị dừng ở cả
+# job_max_receives lần chạy sẽ để job ở running mãi.
 resource "aws_sqs_queue" "jobs" {
   name                       = "${local.name}-jobs"
   visibility_timeout_seconds = 6 * var.worker_timeout
   message_retention_seconds  = 4 * 86400
   redrive_policy = jsonencode({
     deadLetterTargetArn = aws_sqs_queue.jobs_dlq.arn
-    maxReceiveCount     = var.job_max_receives
+    maxReceiveCount     = var.job_max_receives + 1
   })
 }
 

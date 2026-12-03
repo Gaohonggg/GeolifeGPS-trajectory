@@ -106,8 +106,8 @@ variable "worker_memory" {
 
 variable "worker_timeout" {
   type        = number
-  default     = 120
-  description = "Giây; visibility timeout của hàng đợi bằng 6 lần giá trị này"
+  default     = 90
+  description = "Giây; visibility timeout của hàng đợi bằng 6 lần giá trị này. Job đầu tiên ngay sau khi đổi image đo được 42,7 giây (init chạy lại trong lần gọi)"
 }
 
 variable "worker_max_concurrency" {
@@ -119,7 +119,7 @@ variable "worker_max_concurrency" {
 variable "job_max_receives" {
   type        = number
   default     = 3
-  description = "maxReceiveCount của hàng đợi: nhận quá số lần này thì message vào DLQ"
+  description = "Số lần chạy tối đa của một job; maxReceiveCount của hàng đợi là giá trị này + 1 (lần nhận cuối ghi worker_crashed)"
 }
 
 variable "job_retry_delay_s" {
