@@ -73,6 +73,15 @@ Lỗi ghi kèm bước xảy ra lỗi (`error.stage`). Sau lỗi tạm thời, j
 
 Theo dõi một job: `make aws-job U=153 ARGS="--poll 0.2"` in một dòng mỗi khi `status`, `stage`, `attempts` hoặc lỗi đổi; bước ngắn hơn khoảng poll thì không thấy.
 
+Đo ngày 2026-12-03, image `c388ee3c8a70`, user 153 (2 156 929 điểm), poll 0,2 giây, ngay sau khi worker nhận image mới. Số là giây kể từ lúc gửi job (phía client):
+
+| Lần | `queued` | `waiting_model` | `reading_points` | `predicting` | `succeeded` |
+| --- | --- | --- | --- | --- | --- |
+| Đầu tiên, environment mới | 0,36 | 19,26 | 33,32 | 34,71 | 38,34 |
+| Ngay sau đó, worker ấm | | | 0,46 | 1,98 | 5,20 |
+
+**Output cho thấy:** ở lần đầu, job đứng ở `queued` 18,9 giây vì Lambda chạy pha init của environment mới trước khi gọi worker, rồi đứng ở `waiting_model` 14 giây chờ model nạp xong; đọc điểm và chạy model chỉ mất 5 giây. Khi worker ấm, `waiting_model` ngắn hơn khoảng poll nên không thấy. Cả hai job khớp response sync.
+
 | Bước | Ai | Điều kiện ghi (DynamoDB `ConditionExpression`) |
 | --- | --- | --- |
 | Tạo `queued` | API | `job_id` chưa tồn tại |
