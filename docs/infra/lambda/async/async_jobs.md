@@ -22,8 +22,11 @@ sequenceDiagram
   A->>Q: SendMessage {"job_id"}
   A-->>C: 202, job_id, Location: /v1/jobs/<id>
   Q->>W: event source mapping (long polling) gọi worker, batch 1
-  W->>D: UpdateItem có điều kiện: queued → running
+  W->>D: UpdateItem có điều kiện: queued → running, stage = waiting_model
+  W->>W: chờ model (lâu khi environment mới khởi động)
+  W->>D: stage = reading_points
   W->>S: đọc điểm của user
+  W->>D: stage = predicting
   W->>W: model.predict
   W->>D: UpdateItem: succeeded + result
   W-->>Q: batchItemFailures rỗng → Lambda xoá message
@@ -49,23 +52,38 @@ sequenceDiagram
 | Worker | Function riêng, cùng image, handler `geolife_api.lambda_handlers.worker` | Dùng chung function API | Timeout, concurrency và quyền riêng (worker không cần `sqs:SendMessage`, API không cần `ReceiveMessage`); job dồn không chiếm concurrency của API |
 | Lấy kết quả | Client poll `GET /v1/jobs/{id}` | Webhook, WebSocket | Không phải giữ endpoint ở phía client; đủ cho job vài giây |
 
-## 3. Trạng thái của job
+## 3. Trạng thái và tiến độ của job
 
 ```
 queued ──claim──▶ running ──finish──▶ succeeded | failed
   ▲                  │
   └─────requeue──────┘   lỗi tạm thời, còn lần thử
+queued | running ──fail_abandoned──▶ failed (worker_crashed)   lần nhận dư, không lần chạy nào ghi được kết quả
 ```
+
+**Tiến độ.** Trong lúc `running`, `stage` là bước đang chạy và `stage_started_at` là lúc bước đó bắt đầu; `GET /v1/jobs/{id}` đọc thẳng item nên thấy bước mới ngay ở lần đọc sau.
+
+| `stage` | Bước | Thường mất |
+| --- | --- | --- |
+| `waiting_model` | Chờ model của environment sẵn sàng; `claim` ghi bước này trong cùng lần ghi | ~0 khi worker ấm; tới hàng chục giây khi environment mới khởi động |
+| `reading_points` | Kiểm user, đọc file điểm trên S3 | 0,04–1 giây |
+| `predicting` | Chạy model | 0,3–4,6 giây |
+
+Lỗi ghi kèm bước xảy ra lỗi (`error.stage`). Sau lỗi tạm thời, job về `queued` và giữ `error` của lần vừa chạy cùng `next_retry_at` (lúc lần thử sau được giao); `claim` của lần sau xoá cả hai. Khi job chưa xong, response có header `Retry-After` (số giây tới `next_retry_at`, không thì 1). Mỗi job tốn thêm 2 lần ghi DynamoDB (`reading_points`, `predicting`). Lịch sử từng lần thử không lưu trong job; log JSON của worker trên CloudWatch có đủ (`jobId`, `attempt`, `stage`, `errorCode`).
+
+Theo dõi một job: `make aws-job U=153 ARGS="--poll 0.2"` in một dòng mỗi khi `status`, `stage`, `attempts` hoặc lỗi đổi; bước ngắn hơn khoảng poll thì không thấy.
 
 | Bước | Ai | Điều kiện ghi (DynamoDB `ConditionExpression`) |
 | --- | --- | --- |
 | Tạo `queued` | API | `job_id` chưa tồn tại |
-| `claim`: → `running`, `attempts + 1`, `started_at` | Worker | `status = queued`, hoặc `status = running` và `started_at` cũ hơn `JOB_STALE_S` (150 giây) |
-| `finish`: → `succeeded` + `result`, hoặc `failed` + `error` | Worker | `status = running` và `attempts` bằng số của lần claim |
-| `requeue`: → `queued` | Worker | Như `finish` |
+| `claim`: → `running`, `attempts + 1`, `started_at`, `stage = waiting_model`; xoá `error`, `next_retry_at` | Worker | `status = queued`, hoặc `status = running` và `started_at` cũ hơn `JOB_STALE_S` (120 giây) |
+| `set_stage`: `stage`, `stage_started_at` | Worker | `status = running` và `attempts` bằng số của lần claim |
+| `finish`: → `succeeded` + `result`, hoặc `failed` + `error` | Worker | Như `set_stage` |
+| `requeue`: → `queued` + `error` + `next_retry_at` | Worker | Như `set_stage` |
+| `fail_abandoned`: → `failed` + `error` (`worker_crashed`, `stage` cuối cùng đã ghi) | Worker, ở lần nhận dư | `attempts` như lúc đọc, và `status = queued` hoặc `running` cũ hơn `JOB_STALE_S` |
 | `fail_queued`: → `failed` | API, khi ghi được job nhưng không gửi được message | `status = queued` |
 
-**Vì sao cần điều kiện.** SQS giao message *ít nhất một lần*: cùng một message có thể đến worker hai lần, và message cũng hiện lại khi worker chạy quá visibility timeout. `claim` chỉ thành công một lần cho mỗi lần chạy, nên lần giao trùng không chạy lại model. Điều kiện `attempts` ở `finish` chặn trường hợp một worker bị coi là đã dừng (job được claim lại sau 150 giây) vẫn ghi đè kết quả của lần chạy sau.
+**Vì sao cần điều kiện.** SQS giao message *ít nhất một lần*: cùng một message có thể đến worker hai lần, và message cũng hiện lại khi worker chạy quá visibility timeout. `claim` chỉ thành công một lần cho mỗi lần chạy, nên lần giao trùng không chạy lại model. Điều kiện `attempts` ở `set_stage` / `finish` chặn trường hợp một worker bị coi là đã dừng (job được claim lại sau 120 giây) vẫn ghi đè tiến độ hay kết quả của lần chạy sau; `set_stage` không ghi được thì lần chạy cũ dừng luôn, không chạy model.
 
 **Item trong bảng `geolife-jobs`:**
 
@@ -76,7 +94,9 @@ queued ──claim──▶ running ──finish──▶ succeeded | failed
 | `user_id`, `start`, `end` | N, S, S | Tham số của request; `start` / `end` chỉ có khi client gửi |
 | `created_at`, `started_at`, `finished_at` | S | `2026-11-27T03:00:00.123Z`; độ dài cố định nên so sánh chuỗi đúng thứ tự thời gian |
 | `attempts` | N | Số lần đã claim |
-| `result`, `error` | S | Chuỗi JSON: `UserPrediction` / `{code, message}` |
+| `stage`, `stage_started_at` | S, S | Bước đang chạy và lúc bắt đầu; chỉ có khi `running` |
+| `next_retry_at` | S | Lúc lần thử sau được giao; chỉ có khi `queued` sau lỗi tạm thời |
+| `result`, `error` | S | Chuỗi JSON: `UserPrediction` / `{code, message, stage}` |
 | `expires_at` | N | Epoch giây, `created_at` + 7 ngày; cột TTL, DynamoDB xoá item trong vòng vài ngày sau mốc này |
 
 ## 4. Lỗi và thử lại
@@ -84,27 +104,29 @@ queued ──claim──▶ running ──finish──▶ succeeded | failed
 | Trường hợp | Job | Message | Ví dụ |
 | --- | --- | --- | --- |
 | Thành công | `succeeded` | Xoá | |
-| Lỗi của input | `failed` ngay, `attempts = 1` | Xoá | `no_points`; user bị xoá sau khi gửi job (`user_not_found`) |
-| Lỗi tạm thời, lần nhận thứ n < 3 | Về `queued` | Hiện lại sau `n × 30` giây (worker đặt visibility timeout của message) | Không đọc được S3 (`data_unavailable`), không nạp được model (`model_unavailable`), exception lạ (`internal_error`) |
-| Lỗi tạm thời ở lần nhận thứ 3 | `failed` với mã lỗi của lần cuối | Hiện lại ngay; lần nhận kế tiếp vượt `maxReceiveCount = 3` nên SQS chuyển vào DLQ | |
-| Worker bị dừng giữa chừng (timeout 120 giây, hết RAM) | Ở `running` | Hiện lại sau visibility timeout (720 giây); lần nhận sau claim lại vì `running` đã quá 150 giây | |
+| Lỗi của input | `failed` ngay, `attempts = 1`, `error.stage = reading_points` | Xoá | `no_points`; user bị xoá sau khi gửi job (`user_not_found`) |
+| Lỗi tạm thời, lần nhận thứ n < 3 | Về `queued` + `error` (kèm `stage`) + `next_retry_at` | Hiện lại sau `n × 30` giây (worker đặt visibility timeout của message) | Không đọc được S3 (`data_unavailable` @ `reading_points`), không nạp được model (`model_unavailable` @ `waiting_model`), exception lạ (`internal_error`) |
+| Lỗi tạm thời ở lần nhận thứ 3 | `failed` với mã lỗi của lần cuối | Hiện lại ngay; lần nhận thứ 4 không chạy model, job giữ nguyên; lần nhận kế tiếp vượt `maxReceiveCount = 4` nên SQS chuyển vào DLQ | |
+| Worker bị dừng giữa chừng (timeout 90 giây, hết RAM), còn lần chạy | Ở `running` với `stage` cuối cùng đã ghi | Hiện lại sau visibility timeout (540 giây); lần nhận sau claim lại vì `running` đã quá 120 giây | |
+| Worker bị dừng ở cả 3 lần chạy | Lần nhận thứ 4: `failed`, `error = {worker_crashed, stage}` | Hiện lại ngay rồi vào DLQ | Job lớn hơn timeout của worker, hết RAM |
 | Message trùng, job đã xong hoặc không tồn tại | Không đổi | Xoá | |
 | Body không có `job_id` | | Đi hết 3 lần nhận rồi vào DLQ | Message gửi tay sai định dạng |
 | Không đọc / ghi được bảng job | Chưa biết | Hiện lại sau visibility timeout | |
 
 Worker báo message cần giao lại bằng `{"batchItemFailures": [{"itemIdentifier": <messageId>}]}` (`function_response_types = ["ReportBatchItemFailures"]`); record không nằm trong danh sách thì Lambda xoá khỏi hàng đợi. Lỗi tạm thời không raise exception ra ngoài handler: raise thì cả batch bị coi là lỗi và Lambda ghi lần gọi đó là `Errors`.
 
-**Giới hạn:** nếu worker bị dừng ở cả lần nhận thứ 3 thì message vào DLQ trong khi job vẫn ở `running` (không còn ai ghi `failed`). Client thấy `running` mãi tới khi job hết hạn. Số message trong DLQ (`make aws-dlq`) là dấu hiệu của trường hợp này.
+**Lần nhận dư.** Hàng đợi cho nhận 4 lần trong khi worker chỉ chạy 3 lần. Lần thứ 4 không chạy model: nếu job còn `queued` hoặc `running` quá 120 giây (không lần chạy nào ghi được kết quả), worker ghi `failed / worker_crashed` kèm `stage` cuối cùng đã ghi; rồi message vào DLQ để xem lại. Không có lần này thì worker bị dừng ở cả 3 lần sẽ để job ở `running` tới khi hết hạn. Worker bị dừng thì client biết `failed` sau khoảng 3 × 540 giây (visibility timeout), lâu nhất trong các trường hợp lỗi.
 
 ## 5. Cấu hình
 
 | Giá trị | Mặc định | Ở đâu | Vì sao |
 | --- | --- | --- | --- |
-| Timeout của worker | 120 giây | `worker_timeout` | User lớn nhất chạy ~4,5 giây khi ấm; dư cho pha init và đọc S3 chậm |
-| Visibility timeout | 720 giây | `6 × worker_timeout` | Khuyến nghị của AWS khi Lambda đọc SQS: message không hiện lại trong lúc worker còn chạy, kể cả khi event source mapping thử lại lần gọi bị throttle |
-| `maxReceiveCount` | 3 | `job_max_receives`, cũng là `JOB_MAX_RECEIVES` của worker | Worker biết lần nhận nào là lần cuối để ghi `failed` |
-| Chờ giữa các lần thử | 30, 60 giây | `job_retry_delay_s` | Lỗi tạm thời của S3 / model thường hết sau vài chục giây; không phải chờ cả 720 giây |
-| Job được claim lại sau | 150 giây | `worker_timeout + 30` (`JOB_STALE_S`) | Lớn hơn timeout của worker: lần chạy cũ chắc chắn đã dừng |
+| Timeout của worker | 90 giây | `worker_timeout` | User lớn nhất chạy ~4,6 giây khi ấm; job đầu tiên ngay sau khi đổi image mất 42,7 giây (mục 6). Thấp hơn thì worker bị dừng được phát hiện sớm hơn (visibility timeout tỉ lệ theo) |
+| Visibility timeout | 540 giây | `6 × worker_timeout` | Khuyến nghị của AWS khi Lambda đọc SQS: message không hiện lại trong lúc worker còn chạy, kể cả khi event source mapping thử lại lần gọi bị throttle |
+| Số lần chạy | 3 | `job_max_receives`, cũng là `JOB_MAX_RECEIVES` của worker | Worker biết lần nhận nào là lần chạy cuối để ghi `failed` |
+| `maxReceiveCount` | 4 | `job_max_receives + 1` | Lần nhận dư ghi `worker_crashed` (mục 4) |
+| Chờ giữa các lần thử | 30, 60 giây | `job_retry_delay_s` | Lỗi tạm thời của S3 / model thường hết sau vài chục giây; không phải chờ cả visibility timeout |
+| Job được claim lại sau | 120 giây | `worker_timeout + 30` (`JOB_STALE_S`) | Lớn hơn timeout của worker: lần chạy cũ chắc chắn đã dừng |
 | `batch_size` | 1 | Event source mapping | Mỗi lần gọi một job; lỗi của job này không làm job khác phải giao lại |
 | `maximum_concurrency` | 10 | `worker_max_concurrency` | Trần số worker chạy cùng lúc, thấp hơn reserved concurrency của API (30): khi tải dồn, job chờ trong hàng đợi thay vì chiếm concurrency của tài khoản, và thời gian chờ trong hàng đợi lộ rõ khi so với sync |
 | RAM của worker | 2 048 MB | `worker_memory` | Như function API ([`sizing.md`](../serving/sizing.md)) |
@@ -124,6 +146,12 @@ Worker báo message cần giao lại bằng `{"batchItemFailures": [{"itemIdenti
 | `test_job_fails_into_dlq_after_max_receives`, `test_model_unavailable_is_retried` | Lỗi mãi: 3 lần nhận, job `failed`, message nằm trong DLQ |
 | `test_input_error_fails_without_retry` | `no_points`: `failed` sau 1 lần, không vào DLQ |
 | `test_stale_running_job_is_claimed_again` | Claim lại sau 150 giây; lần chạy cũ ghi muộn bị từ chối |
+| `test_stage_follows_each_step` | `stage` trong bảng lúc chờ model, đọc điểm, chạy model; job xong thì không còn `stage` |
+| `test_running_job_shows_stage_and_retry_after` | `GET` trả `stage`, `stage_started_at`, header `Retry-After` khi chưa xong |
+| `test_retry_keeps_error_and_next_retry_at` | Sau lỗi tạm thời: `queued`, `error.stage`, `next_retry_at` sau 30 giây, `Retry-After`; lần claim sau xoá chúng |
+| `test_worker_stopped_on_every_attempt_marks_job_crashed` | Worker bị dừng ở cả 3 lần sau khi ghi `predicting`: lần nhận thứ 4 ghi `worker_crashed @ predicting`, model không chạy, message vào DLQ |
+| `test_crashed_mark_does_not_touch_a_running_attempt` | Lần chạy còn trong hạn thì không bị đánh dấu `worker_crashed` |
+| `test_attempt_that_lost_its_claim_stops_before_model` | Lần chạy bị lần sau claim lại thì dừng ở bước kế tiếp, không chạy model |
 | `test_lambda_worker_handler` | Handler `worker` dựng từ biến môi trường như trên Lambda |
 
 **Trên AWS:**
@@ -164,6 +192,6 @@ Message hỏng của lần kiểm này nằm lại trong DLQ tới khi hết 14 
 **Cold start ngay sau khi đổi image.** Lần init đầu của function API và của worker trên image mới đều chạm trần 10 giây của pha init: import mất 16,7 giây ở worker (4,3 giây ở environment dựng sau đó), vì Lambda tải dần các lớp của image mới trong lần đầu. Hệ quả khác nhau ở hai đường:
 
 - Sync: hai request đầu (`/v1/health`, `POST /predictions`) bị API Gateway cắt ở 30 giây (`503`), một request khác chờ model 15,2 giây.
-- Async: job đầu tiên chạy 42,7 giây (gồm cả init lại trong lần gọi), vẫn dưới timeout 120 giây của worker, nên `succeeded` ở lần thử đầu; client chỉ thấy job chờ lâu hơn.
+- Async: job đầu tiên chạy 42,7 giây (gồm cả init lại trong lần gọi), vẫn dưới timeout của worker (lúc đo là 120 giây, nay 90 giây), nên `succeeded` ở lần thử đầu; client chỉ thấy job chờ lâu hơn.
 
 **Long polling khi rảnh.** Metric `NumberOfEmptyReceives` của hàng đợi, các khung 5 phút từ 14:15 tới 14:35 (giờ Việt Nam, hàng đợi gần như rỗng): 67–115 lần nhận rỗng, tức khoảng 20–33 nghìn request mỗi ngày, 0,6–1 triệu request mỗi tháng, khoảng 0,25–0,4 USD/tháng theo đơn giá 0,4 USD/triệu request. `make aws-pause` tắt event source mapping nên dừng luôn phần này.

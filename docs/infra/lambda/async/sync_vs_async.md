@@ -120,7 +120,7 @@ Hàng đợi lên 94 job trong khoảng 1 giây rồi giảm đều, throughput 
 | Tình huống | Dùng | Lý do (theo số đo trên) |
 | --- | --- | --- |
 | Người dùng đang chờ trên màn hình, một user mỗi lần | Sync | Có kết quả sau 0,25–0,3 giây (user trung vị), 1,4 giây (user nặng, p50); async thêm tối đa một khoảng poll |
-| User rất lớn, hoặc khoảng `start` / `end` dài | Async | Không có giới hạn 30 giây; worker timeout 120 giây; cold start không làm request thất bại |
+| User rất lớn, hoặc khoảng `start` / `end` dài | Async | Không có giới hạn 30 giây; worker timeout 90 giây; cold start không làm request thất bại |
 | Chạy hàng loạt (nhiều user một lúc, chạy lại ban đêm) | Async | Gửi dồn không mất job; số worker cùng lúc và chi phí bị chặn bởi `maximum_concurrency` |
 | Tải dồn không đoán trước | Async, hoặc sync kèm thử lại ở client | Sync từ chối 70 / 100 request khi vượt reserved concurrency; async xếp hàng |
 | Cần kết quả nhất quán với lần gọi trước | Cả hai | Job ghi kết quả giữ 7 ngày, đọc lại được; sync không lưu |

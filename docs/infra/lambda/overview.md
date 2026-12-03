@@ -89,7 +89,7 @@ Trạng thái trong sơ đồ là trạng thái đang deploy: alias `live` chạ
 | --- | --- | --- |
 | **API Gateway HTTP API** | URL HTTPS công khai; throttling 30 request/giây (burst 60); access log; chuyển mọi request tới alias `live` dưới dạng event JSON (payload v2) | Stack `app`, `api.tf` |
 | **Function `geolife-api`** | Chạy image của API (arm64, 2 048 MB, timeout 29 giây). Trần 30 request chạy cùng lúc (reserved concurrency) | Stack `app`, `function.tf` |
-| **Function `geolife-worker`** | Cùng image, handler `worker`: chạy job từ hàng đợi bằng model của `@champion` (2 048 MB, timeout 120 giây, tối đa 10 job cùng lúc). Không có alias | Stack `app`, `async.tf` |
+| **Function `geolife-worker`** | Cùng image, handler `worker`: chạy job từ hàng đợi bằng model của `@champion` (2 048 MB, timeout 90 giây, tối đa 10 job cùng lúc). Không có alias | Stack `app`, `async.tf` |
 | **SQS `geolife-jobs` + DLQ `geolife-jobs-dlq`** | Hàng đợi job; message nhận quá 3 lần chuyển vào DLQ (giữ 14 ngày) | Stack `app`, `async.tf` |
 | **DynamoDB `geolife-jobs`** | Trạng thái và kết quả của job theo `job_id`; on-demand; TTL 7 ngày | Stack `app`, `async.tf` |
 | **Lambda version** | Bản chụp bất biến của function: một image (theo digest) và một `MODEL_URI` (một registry version). Đánh số tăng dần, không sửa, không xoá | Lambda đóng mỗi khi cấu hình của function đổi (`publish = true`) |

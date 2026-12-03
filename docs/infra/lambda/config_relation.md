@@ -223,9 +223,9 @@ Nguồn: [`infra/app/async.tf`](../../../infra/app/async.tf); thiết kế ở [
 | Tài nguyên | Cấu hình | Vì sao |
 | --- | --- | --- |
 | DynamoDB `geolife-jobs` | `PAY_PER_REQUEST`, khoá `job_id` (S), TTL theo `expires_at` | Tính tiền theo lần đọc / ghi; job tự xoá sau 7 ngày |
-| SQS `geolife-jobs` | Visibility timeout `6 × worker_timeout` = 720 giây; giữ message 4 ngày; `redrive_policy` sang DLQ với `maxReceiveCount = job_max_receives` (3) | Message không hiện lại trong lúc worker còn chạy; quá 3 lần nhận thì để riêng ra |
+| SQS `geolife-jobs` | Visibility timeout `6 × worker_timeout` = 540 giây; giữ message 4 ngày; `redrive_policy` sang DLQ với `maxReceiveCount = job_max_receives + 1` (4) | Message không hiện lại trong lúc worker còn chạy; lần nhận thứ 4 ghi `worker_crashed` nếu chưa lần chạy nào xong, quá 4 lần nhận thì để riêng ra |
 | SQS `geolife-jobs-dlq` | Giữ message 14 ngày | Có thời gian xem lại message lỗi |
-| Function `geolife-worker` | Cùng image với API, `command = ["geolife_api.lambda_handlers.worker"]`; `worker_memory = 2048`, `worker_timeout = 120`; reserved concurrency `-1` (không đặt trước), 0 khi `paused = true`; không `publish`, không alias | Worker luôn chạy model của `@champion`, không đi qua canary |
+| Function `geolife-worker` | Cùng image với API, `command = ["geolife_api.lambda_handlers.worker"]`; `worker_memory = 2048`, `worker_timeout = 90`; reserved concurrency `-1` (không đặt trước), 0 khi `paused = true`; không `publish`, không alias | Worker luôn chạy model của `@champion`, không đi qua canary |
 | Log group `/aws/lambda/geolife-worker` | Retention `api_log_retention_days`, log JSON | |
 | Event source mapping | Hàng đợi `geolife-jobs` → worker; `batch_size = 1`; `function_response_types = ["ReportBatchItemFailures"]`; `maximum_concurrency = worker_max_concurrency` (10); `enabled = !paused` | Mỗi lần gọi một job; worker báo message nào cần giao lại; trần số job chạy cùng lúc |
 
@@ -235,9 +235,9 @@ Nguồn: [`infra/app/async.tf`](../../../infra/app/async.tf); thiết kế ở [
 | --- | --- |
 | `MODEL_URI` | `s3://<bucket>/models/geolife_home_office/v=<live.model_version>/model`: đổi theo `@champion` mỗi lần `make aws-promote` |
 | `POINTS_URI`, `JOBS_TABLE`, `JOBS_QUEUE_URL` | Như function API |
-| `JOB_MAX_RECEIVES` | `job_max_receives` (3), cùng giá trị với `maxReceiveCount` |
+| `JOB_MAX_RECEIVES` | `job_max_receives` (3), số lần chạy; `maxReceiveCount` lớn hơn 1 |
 | `JOB_RETRY_DELAY_S` | `job_retry_delay_s` (30): lần thử thứ n sau lỗi tạm thời chờ n × 30 giây |
-| `JOB_STALE_S` | `worker_timeout + 30` (150): job `running` lâu hơn thì được claim lại |
+| `JOB_STALE_S` | `worker_timeout + 30` (120): job `running` lâu hơn thì được claim lại |
 
 ## 9. `app`: data source và local
 
@@ -265,7 +265,7 @@ Nguồn: [`infra/app/async.tf`](../../../infra/app/async.tf); thiết kế ở [
 | `api_reserved_concurrency` | 30 | | |
 | `api_log_retention_days` | 30 | | |
 | `throttle_rate`, `throttle_burst` | 30, 60 | | |
-| `worker_memory`, `worker_timeout` | 2 048, 120 | | |
+| `worker_memory`, `worker_timeout` | 2 048, 90 | | |
 | `worker_max_concurrency` | 10 | | |
 | `job_max_receives` | 3 | | |
 | `job_retry_delay_s` | 30 | | |

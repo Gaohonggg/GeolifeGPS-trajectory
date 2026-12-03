@@ -884,11 +884,11 @@ while i &lt; n:
     <div class="col">
       <table class="t sm">
         <tr><th>Tham số</th><th>Giá trị · lý do</th></tr>
-        <tr><td>Timeout worker</td><td><b>120 s</b>: không bị giới hạn 30 s như sync</td></tr>
-        <tr><td>Visibility timeout</td><td><b>720 s</b> = 6 × timeout: message không hiện lại khi worker còn chạy</td></tr>
-        <tr><td>Số lần nhận tối đa</td><td><b>3</b>, chờ 30 s rồi 60 s giữa các lần. Hết 3 lần thì vào DLQ</td></tr>
+        <tr><td>Timeout worker</td><td><b>90 s</b>: không bị giới hạn 30 s như sync</td></tr>
+        <tr><td>Visibility timeout</td><td><b>540 s</b> = 6 × timeout: message không hiện lại khi worker còn chạy</td></tr>
+        <tr><td>Số lần chạy tối đa</td><td><b>3</b>, chờ 30 s rồi 60 s giữa các lần. Lần nhận thứ 4 ghi <code>worker_crashed</code> nếu chưa lần nào xong, rồi vào DLQ</td></tr>
         <tr><td><code>batch_size</code></td><td><b>1</b>: lỗi của job này không làm job khác bị giao lại</td></tr>
-        <tr><td>Claim lại job kẹt</td><td><b>150 s</b> &gt; timeout: lần chạy cũ chắc chắn đã dừng</td></tr>
+        <tr><td>Claim lại job kẹt</td><td><b>120 s</b> &gt; timeout: lần chạy cũ chắc chắn đã dừng</td></tr>
         <tr><td>TTL của job</td><td><b>7 ngày</b>, DynamoDB tự xoá</td></tr>
       </table>
       <div class="callout"><b>Chống chạy trùng:</b> SQS giao "ít nhất một lần". Mọi bước ghi đều kèm điều kiện trên <code>status</code> và <code>attempts</code>, nên một message bị giao hai lần thì model vẫn chỉ chạy một lần.</div>
