@@ -1,4 +1,4 @@
-"""Worker của job dự đoán: nhận record SQS, chạy model như endpoint sync, ghi kết quả vào bảng job.
+"""Worker của job dự đoán: nhận record SQS, chạy model như endpoint sync, ghi tiến độ và kết quả vào bảng job.
 
 Event source mapping của Lambda đọc hàng đợi và gọi worker với một batch record (batch 1 trên AWS). Worker trả
 `{"batchItemFailures": [{"itemIdentifier": <messageId>}]}` cho các record cần giao lại; record không có trong danh
@@ -6,22 +6,23 @@ sách thì Lambda xoá khỏi hàng đợi. Hàm cần bật `ReportBatchItemFai
 
 Mỗi record:
 
-1. `claim` job (`geolife_api.jobs.store`). Không claim được (message trùng, job đã xong, job không tồn tại): bỏ qua và xoá
-   message, model không chạy.
-2. Chạy `predict_user`.
-3. Kết quả:
+1. Lần nhận thứ `max_receives + 1` (hàng đợi đặt `maxReceiveCount = max_receives + 1`): các lần trước không ghi được
+   kết quả, tức worker bị dừng giữa chừng (timeout, hết RAM). Không chạy model; ghi job `failed` với
+   `worker_crashed` và bước cuối cùng đã ghi, rồi trả message để lần nhận sau SQS chuyển vào DLQ.
+2. `claim` job (`geolife_api.jobs.store`), đặt `stage = waiting_model`. Không claim được (message trùng, job đã xong,
+   job không tồn tại): bỏ qua và xoá message, model không chạy.
+3. Chờ model, rồi chạy `predict_user`; mỗi bước ghi `stage` vào bảng (`reading_points`, `predicting`).
+4. Kết quả:
 
    | Trường hợp | Job | Message |
    | --- | --- | --- |
    | Thành công | `succeeded` + `result` | xoá |
    | Lỗi của input (`ApiError` 4xx, vd. `no_points`) | `failed` + `error`; chạy lại cũng ra lỗi đó | xoá |
-   | Lỗi tạm thời, còn lần nhận | về `queued` | hiện lại sau `retry_delay_s × số lần đã nhận` |
-   | Lỗi tạm thời ở lần nhận cuối (`max_receives`) | `failed` + `error` | hiện lại ngay; SQS chuyển vào DLQ |
+   | Lỗi tạm thời, còn lần nhận | về `queued` + `error` + `next_retry_at` | hiện lại sau `retry_delay_s × số lần đã nhận` |
+   | Lỗi tạm thời ở lần nhận thứ `max_receives` | `failed` + `error` | hiện lại ngay; lần nhận sau là bước 1, rồi DLQ |
 
    Lỗi tạm thời: không nạp được model, không đọc được dữ liệu (`data_unavailable`), exception không lường trước.
-
-Worker bị dừng giữa chừng (timeout, hết RAM) thì không ghi được gì: job ở `running`, message hiện lại sau visibility
-timeout của hàng đợi, và lần nhận sau claim lại job vì `running` đã quá `stale_s`.
+   `error.stage` là bước đang chạy khi lỗi.
 """
 from __future__ import annotations
 
@@ -29,7 +30,7 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from . import store as jobs_lib
 from ..app.errors import ApiError
@@ -42,9 +43,13 @@ log = logging.getLogger(__name__)
 
 @dataclass
 class WorkerConfig:
-    max_receives: int = 3       # bằng maxReceiveCount của hàng đợi
+    max_receives: int = 3       # số lần chạy tối đa; maxReceiveCount của hàng đợi là max_receives + 1
     retry_delay_s: float = 30.0
     stale_s: float = 150.0
+
+
+class _LostClaim(Exception):
+    """Một lần claim sau đã nhận job (lần chạy này bị coi là đã dừng)."""
 
 
 class Worker:
@@ -71,11 +76,25 @@ class Worker:
             self._retry(record, 0)
             return False
         try:
+            if receives > self.config.max_receives:
+                return self._abandon(job_id, record, receives)
             return self._run(job_id, record, receives)
         except jobs_lib.JobsUnavailable:
             # không đọc / ghi được bảng job: chưa biết trạng thái, để message hiện lại sau visibility timeout
             log.exception("job store unavailable while processing job %s", job_id)
             return False
+
+    def _abandon(self, job_id: str, record: dict, receives: int) -> bool:
+        job = self.jobs.fail_abandoned(job_id, datetime.now(UTC), self.config.stale_s,
+                                       f"no attempt finished after {receives - 1} receives "
+                                       "(worker stopped by timeout or out of memory)")
+        if job is not None:
+            log.error("job %s failed: worker stopped during stage %s", job_id, job["error"].get("stage"),
+                      extra={"jobId": job_id, "receiveCount": receives, "status": "failed",
+                             "errorCode": "worker_crashed", "stage": job["error"].get("stage")})
+        # job đã xong ở lần nhận cuối (lỗi tạm thời) hoặc vừa được đánh dấu: message vào DLQ để xem lại
+        self._retry(record, 0)
+        return False
 
     def _run(self, job_id: str, record: dict, receives: int) -> bool:
         started = datetime.now(UTC)
@@ -87,26 +106,45 @@ class Worker:
         attempt = job["attempts"]
         ctx = {"jobId": job_id, "userId": job["user_id"], "attempt": attempt, "receiveCount": receives,
                "queueWaitMs": _ms(jobs_lib.parse_iso_ms(job["created_at"]), started)}
+        stage = [job["stage"]]   # bước đang chạy, để ghi vào error khi lỗi
+
+        def on_stage(name: str) -> None:
+            stage[0] = name
+            try:
+                ok = self.jobs.set_stage(job_id, attempt, name, datetime.now(UTC))
+            except jobs_lib.JobsUnavailable:
+                # tiến độ không ghi được thì job vẫn chạy tiếp; kết quả ghi ở finish
+                log.warning("job %s: cannot record stage %s", job_id, name, extra=ctx, exc_info=True)
+                return
+            if not ok:
+                raise _LostClaim
 
         try:
-            model = self.get_model()
-        except Exception:
-            log.exception("job %s: model unavailable", job_id, extra=ctx)
-            return self._transient(job_id, attempt, started, record, receives, ctx,
-                                   {"code": "model_unavailable", "message": "model could not be loaded"})
-        try:
-            result = predict_user(self.store, model, job["user_id"], job.get("start"), job.get("end"),
-                                  monitor=self.monitor, source="job")
-        except ApiError as e:
-            error = {"code": e.code, "message": e.message}
-            if e.status < 500:
-                self._finish(job_id, attempt, started, ctx, error=error)
-                return True
-            return self._transient(job_id, attempt, started, record, receives, ctx, error)
-        except Exception:
-            log.exception("job %s: unexpected error", job_id, extra=ctx)
-            return self._transient(job_id, attempt, started, record, receives, ctx,
-                                   {"code": "internal_error", "message": "unexpected error"})
+            try:
+                model = self.get_model()
+            except Exception:
+                log.exception("job %s: model unavailable", job_id, extra=ctx)
+                return self._transient(job_id, attempt, started, record, receives, ctx,
+                                       {"code": "model_unavailable", "message": "model could not be loaded",
+                                        "stage": stage[0]})
+            try:
+                result = predict_user(self.store, model, job["user_id"], job.get("start"), job.get("end"),
+                                      monitor=self.monitor, source="job", on_stage=on_stage)
+            except ApiError as e:
+                error = {"code": e.code, "message": e.message, "stage": stage[0]}
+                if e.status < 500:
+                    self._finish(job_id, attempt, started, ctx, error=error)
+                    return True
+                return self._transient(job_id, attempt, started, record, receives, ctx, error)
+            except _LostClaim:
+                raise
+            except Exception:
+                log.exception("job %s: unexpected error", job_id, extra=ctx)
+                return self._transient(job_id, attempt, started, record, receives, ctx,
+                                       {"code": "internal_error", "message": "unexpected error", "stage": stage[0]})
+        except _LostClaim:
+            log.warning("job %s attempt %s lost its claim, stopping", job_id, attempt, extra=ctx)
+            return True
         self._finish(job_id, attempt, started, ctx, result=result)
         return True
 
@@ -120,18 +158,20 @@ class Worker:
         status = "succeeded" if result is not None else "failed"
         log.info("job %s %s", job_id, status,
                  extra={**ctx, "status": status, "processMs": _ms(started, finished),
-                        **({"errorCode": error["code"]} if error else {})})
+                        **({"errorCode": error["code"], "stage": error["stage"]} if error else {})})
 
     def _transient(self, job_id: str, attempt: int, started: datetime, record: dict, receives: int, ctx: dict,
                    error: dict) -> bool:
         if receives >= self.config.max_receives:
-            log.error("job %s failed after %s receives: %s", job_id, receives, error["code"], extra=ctx)
+            log.error("job %s failed after %s receives: %s at %s", job_id, receives, error["code"], error["stage"],
+                      extra=ctx)
             self._finish(job_id, attempt, started, ctx, error=error)
             self._retry(record, 0)
         else:
             delay = self.config.retry_delay_s * receives
-            log.warning("job %s attempt %s: %s, retrying in %.0fs", job_id, attempt, error["code"], delay, extra=ctx)
-            self.jobs.requeue(job_id, attempt)
+            log.warning("job %s attempt %s: %s at %s, retrying in %.0fs", job_id, attempt, error["code"],
+                        error["stage"], delay, extra={**ctx, "errorCode": error["code"], "stage": error["stage"]})
+            self.jobs.requeue(job_id, attempt, error, datetime.now(UTC) + timedelta(seconds=delay))
             self._retry(record, delay)
         return False
 

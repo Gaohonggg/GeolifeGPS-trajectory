@@ -25,7 +25,7 @@ RESULT = {"home": PLACE, "office": {"abstain_reason": "insufficient_workdays"}}
 
 
 class Aws:
-    """Bảng job, hàng đợi và DLQ giống stack app (maxReceiveCount = 3)."""
+    """Bảng job, hàng đợi và DLQ giống stack app (3 lần chạy, maxReceiveCount = 4)."""
 
     def __init__(self):
         self.db = boto3.client("dynamodb", region_name=REGION)
@@ -37,7 +37,7 @@ class Aws:
         dlq_arn = self.sqs.get_queue_attributes(QueueUrl=self.dlq_url, AttributeNames=["QueueArn"])["Attributes"]["QueueArn"]
         self.url = self.sqs.create_queue(QueueName="jobs", Attributes={
             "VisibilityTimeout": "720",
-            "RedrivePolicy": json.dumps({"deadLetterTargetArn": dlq_arn, "maxReceiveCount": MAX_RECEIVES}),
+            "RedrivePolicy": json.dumps({"deadLetterTargetArn": dlq_arn, "maxReceiveCount": MAX_RECEIVES + 1}),
         })["QueueUrl"]
         self.arn = self.sqs.get_queue_attributes(QueueUrl=self.url, AttributeNames=["QueueArn"])["Attributes"]["QueueArn"]
         self.jobs = DynamoJobStore("jobs", self.db)
@@ -109,10 +109,10 @@ def api(aws, store=None, model=None):
     return TestClient(create_app(state=state))
 
 
-def worker(aws, store=None, model=None, get_model=None):
+def worker(aws, store=None, model=None, get_model=None, retry_delay_s=0):
     model = model or CountingModel()
     return Worker(store or FakeStore({5: points()}), aws.jobs, aws.queue, get_model or (lambda: model),
-                  WorkerConfig(max_receives=MAX_RECEIVES, retry_delay_s=0, stale_s=150))
+                  WorkerConfig(max_receives=MAX_RECEIVES, retry_delay_s=retry_delay_s, stale_s=150))
 
 
 def drain(aws, w: Worker, limit: int = 10) -> int:
@@ -240,10 +240,13 @@ def test_job_fails_into_dlq_after_max_receives(aws):
     with api(aws) as c:
         job_id = c.post("/v1/users/5/prediction-jobs").json()["job_id"]
     w = worker(aws, store=FlakyStore({5: points()}, fail_times=99))
-    assert drain(aws, w) == MAX_RECEIVES
+    # 3 lần chạy, rồi lần nhận dư (không chạy model, không đổi job đã failed), rồi DLQ
+    assert drain(aws, w) == MAX_RECEIVES + 1
     job = aws.jobs.get(job_id)
     assert job["status"] == "failed" and job["attempts"] == MAX_RECEIVES
-    assert job["error"] == {"code": "data_unavailable", "message": "point data is unavailable"}
+    assert job["error"] == {"code": "data_unavailable", "message": "point data is unavailable",
+                            "stage": "reading_points"}
+    assert "next_retry_at" not in job and "stage" not in job
     assert aws.count(aws.url) == 0 and aws.count(aws.dlq_url) == 1
 
 
@@ -257,6 +260,7 @@ def test_model_unavailable_is_retried(aws):
     drain(aws, worker(aws, get_model=broken))
     job = aws.jobs.get(job_id)
     assert job["status"] == "failed" and job["error"]["code"] == "model_unavailable"
+    assert job["error"]["stage"] == "waiting_model"
     assert aws.count(aws.dlq_url) == 1
 
 
@@ -266,6 +270,7 @@ def test_input_error_fails_without_retry(aws):
     assert drain(aws, worker(aws)) == 1
     job = aws.jobs.get(job_id)
     assert job["status"] == "failed" and job["attempts"] == 1 and job["error"]["code"] == "no_points"
+    assert job["error"]["stage"] == "reading_points"
     assert aws.count(aws.url) == 0 and aws.count(aws.dlq_url) == 0
 
 
@@ -307,3 +312,137 @@ def test_lambda_worker_handler(aws, lambda_env):  # noqa: F811
     event = aws.receive()
     assert handler(event, None) == {"batchItemFailures": []}
     assert aws.jobs.get(job_id)["error"]["code"] == "user_not_found"
+
+
+# ---- tiến độ ----
+
+class StageSpy(FakeStore):
+    """Ghi lại `stage` của job trong bảng lúc worker đọc điểm."""
+
+    def __init__(self, users, aws):
+        super().__init__(users)
+        self.aws, self.job_id, self.seen = aws, None, []
+
+    def fetch_points(self, user_id, start=None, end=None):
+        self.seen.append(self.aws.jobs.get(self.job_id)["stage"])
+        return super().fetch_points(user_id, start, end)
+
+
+class StageSpyModel(CountingModel):
+    def __init__(self, spy: StageSpy):
+        super().__init__()
+        self.spy = spy
+
+    def predict(self, pts):
+        self.spy.seen.append(self.spy.aws.jobs.get(self.spy.job_id)["stage"])
+        return super().predict(pts)
+
+
+def test_stage_follows_each_step(aws):
+    spy = StageSpy({5: points()}, aws)
+    with api(aws) as c:
+        spy.job_id = c.post("/v1/users/5/prediction-jobs").json()["job_id"]
+    seen_at_claim = []
+
+    def get_model():
+        seen_at_claim.append(aws.jobs.get(spy.job_id)["stage"])
+        return model
+
+    model = StageSpyModel(spy)
+    drain(aws, worker(aws, store=spy, get_model=get_model))
+    assert seen_at_claim == ["waiting_model"]
+    assert spy.seen == ["reading_points", "predicting"]
+    job = aws.jobs.get(spy.job_id)
+    assert job["status"] == "succeeded"
+    assert not {"stage", "stage_started_at", "next_retry_at", "error"} & job.keys()
+
+
+def test_running_job_shows_stage_and_retry_after(aws):
+    with api(aws) as c:
+        job_id = c.post("/v1/users/5/prediction-jobs").json()["job_id"]
+        queued = c.get(f"/v1/jobs/{job_id}")
+        now = datetime.now(UTC)
+        aws.jobs.claim(job_id, now, stale_s=150)
+        aws.jobs.set_stage(job_id, 1, "predicting", now)
+        running = c.get(f"/v1/jobs/{job_id}")
+        aws.jobs.finish(job_id, 1, now, result={"ok": 1})
+        done = c.get(f"/v1/jobs/{job_id}")
+    assert queued.headers["retry-after"] == "1"
+    body = running.json()
+    assert body["status"] == "running" and body["stage"] == "predicting"
+    assert body["stage_started_at"] == jobs_lib.iso_ms(now)
+    assert running.headers["retry-after"] == "1"
+    assert "retry-after" not in done.headers and "stage" not in done.json()
+
+
+def test_retry_keeps_error_and_next_retry_at(aws):
+    with api(aws) as c:
+        job_id = c.post("/v1/users/5/prediction-jobs").json()["job_id"]
+        w = worker(aws, store=FlakyStore({5: points()}, fail_times=1), retry_delay_s=30)
+        before = datetime.now(UTC)
+        w.handle(aws.receive())
+        r = c.get(f"/v1/jobs/{job_id}")
+    job = r.json()
+    assert job["status"] == "queued" and job["attempts"] == 1 and "stage" not in job
+    assert job["error"] == {"code": "data_unavailable", "message": "point data is unavailable",
+                            "stage": "reading_points"}
+    retry_at = jobs_lib.parse_iso_ms(job["next_retry_at"])
+    assert timedelta(seconds=29) < retry_at - before < timedelta(seconds=32)
+    assert 25 <= int(r.headers["retry-after"]) <= 31
+    # lần chạy sau xoá lỗi và lúc thử lại của lần trước
+    claimed = aws.jobs.claim(job_id, datetime.now(UTC), stale_s=150)
+    assert claimed["attempts"] == 2 and claimed["stage"] == "waiting_model"
+    assert "error" not in claimed and "next_retry_at" not in claimed
+
+
+def test_worker_stopped_on_every_attempt_marks_job_crashed(aws):
+    """Worker bị dừng (timeout, hết RAM) ở cả 3 lần chạy, sau khi đã ghi `predicting`: lần nhận thứ 4 ghi `failed`."""
+    with api(aws) as c:
+        job_id = c.post("/v1/users/5/prediction-jobs").json()["job_id"]
+    model = CountingModel()
+    w = worker(aws, model=model)
+    t = datetime.now(UTC) - timedelta(seconds=1000)
+    for attempt in range(1, MAX_RECEIVES + 1):
+        event = aws.receive()
+        assert int(event["Records"][0]["attributes"]["ApproximateReceiveCount"]) == attempt
+        # việc worker kịp làm trước khi bị dừng; không trả lời, message hiện lại sau visibility timeout
+        assert aws.jobs.claim(job_id, t, stale_s=150)["attempts"] == attempt
+        aws.jobs.set_stage(job_id, attempt, "predicting", t)
+        aws.sqs.change_message_visibility(QueueUrl=aws.url, ReceiptHandle=event["Records"][0]["receiptHandle"],
+                                          VisibilityTimeout=0)
+        t += timedelta(seconds=200)
+    event = aws.receive()
+    assert w.handle(event) == {"batchItemFailures": [{"itemIdentifier": event["Records"][0]["messageId"]}]}
+    assert model.calls == 0
+    job = aws.jobs.get(job_id)
+    assert job["status"] == "failed" and job["attempts"] == MAX_RECEIVES
+    assert job["error"]["code"] == "worker_crashed" and job["error"]["stage"] == "predicting"
+    assert not {"stage", "stage_started_at"} & job.keys()
+    assert aws.receive() is None and aws.count(aws.dlq_url) == 1
+
+
+def test_crashed_mark_does_not_touch_a_running_attempt(aws):
+    now = datetime.now(UTC)
+    job = jobs_lib.new_job(5, None, None, now, 7)
+    aws.jobs.create(job)
+    aws.jobs.claim(job["job_id"], now, stale_s=150)
+    assert aws.jobs.fail_abandoned(job["job_id"], now + timedelta(seconds=10), 150, "x") is None
+    assert aws.jobs.get(job["job_id"])["status"] == "running"
+
+
+def test_attempt_that_lost_its_claim_stops_before_model(aws):
+    with api(aws) as c:
+        job_id = c.post("/v1/users/5/prediction-jobs").json()["job_id"]
+
+    class Overtaken(FakeStore):
+        def fetch_points(self, user_id, start=None, end=None):
+            # lần chạy này bị coi là đã dừng: một lần nhận sau claim lại job
+            aws.jobs.claim(job_id, datetime.now(UTC) + timedelta(seconds=200), stale_s=150)
+            return super().fetch_points(user_id, start, end)
+
+    model = CountingModel()
+    w = worker(aws, store=Overtaken({5: points()}), model=model)
+    assert w.handle(aws.receive()) == {"batchItemFailures": []}
+    assert model.calls == 0
+    job = aws.jobs.get(job_id)
+    assert job["status"] == "running" and job["attempts"] == 2 and job["stage"] == "waiting_model"

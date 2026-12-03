@@ -9,12 +9,17 @@ Trạng thái và điều kiện ghi:
     queued ──claim──▶ running ──finish──▶ succeeded | failed
       ▲                  │
       └─────requeue──────┘   lỗi tạm thời, còn lần thử
+    queued | running ──fail_abandoned──▶ failed   message đã nhận quá số lần thử (worker bị dừng giữa chừng)
 
 - `claim`: chỉ khi job đang `queued`, hoặc `running` đã quá `stale_s` giây (worker trước bị dừng giữa chừng, không
   kịp ghi). SQS giao message ít nhất một lần, nên cùng một job có thể đến worker hai lần; lần thứ hai không thoả điều
   kiện và model không chạy lại.
-- `finish`, `requeue`: chỉ khi job vẫn `running` với đúng `attempts` của lần claim, để một worker đã bị coi là dừng
-  không ghi đè kết quả của lần chạy sau.
+- `finish`, `requeue`, `set_stage`: chỉ khi job vẫn `running` với đúng `attempts` của lần claim, để một worker đã bị
+  coi là dừng không ghi đè kết quả của lần chạy sau.
+
+Tiến độ của lần chạy: `stage` là bước đang chạy (`STAGES`), `stage_started_at` là lúc bắt đầu bước đó. `claim` đặt bước
+đầu tiên trong cùng lần ghi. Lỗi ghi kèm bước xảy ra lỗi (`error.stage`). Job về `queued` sau lỗi tạm thời giữ
+`error` của lần vừa lỗi và `next_retry_at` (lúc lần thử sau được giao); `claim` của lần sau xoá cả hai.
 
 Kết quả và lỗi lưu dạng chuỗi JSON: kiểu Number của DynamoDB đọc ra thành `Decimal`, còn chuỗi JSON giữ nguyên số
 thực như response của endpoint sync.
@@ -28,6 +33,9 @@ from typing import Protocol
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
+
+STAGES = ("waiting_model", "reading_points", "predicting")
+
 
 class JobsUnavailable(Exception):
     """Không ghi / đọc được bảng job hoặc hàng đợi."""
@@ -66,14 +74,22 @@ class JobStore(Protocol):
     def get(self, job_id: str) -> dict | None: ...
 
     def claim(self, job_id: str, now: datetime, stale_s: float) -> dict | None:
-        """Chuyển sang `running`, tăng `attempts`; trả job sau khi ghi, None nếu job không ở trạng thái nhận được."""
+        """Chuyển sang `running`, tăng `attempts`, `stage` về bước đầu; trả job sau khi ghi, None nếu job không ở trạng
+        thái nhận được."""
+
+    def set_stage(self, job_id: str, attempt: int, stage: str, now: datetime) -> bool:
+        """Ghi bước đang chạy của lần claim `attempt`."""
 
     def finish(self, job_id: str, attempt: int, now: datetime, *, result: dict | None = None,
                error: dict | None = None) -> bool:
         """`succeeded` kèm `result`, hoặc `failed` kèm `error`."""
 
-    def requeue(self, job_id: str, attempt: int) -> bool:
-        """Về `queued` để lần giao message sau claim lại được."""
+    def requeue(self, job_id: str, attempt: int, error: dict, next_retry_at: datetime) -> bool:
+        """Về `queued` để lần giao message sau claim lại được; giữ lỗi của lần này và lúc thử lại."""
+
+    def fail_abandoned(self, job_id: str, now: datetime, stale_s: float, message: str) -> dict | None:
+        """`failed` với `worker_crashed` khi job còn `queued`, hoặc `running` đã quá `stale_s` giây; `error.stage` là
+        bước cuối cùng đã ghi. Trả job sau khi ghi, None nếu job đã xong, đang chạy hoặc không tồn tại."""
 
     def fail_queued(self, job_id: str, now: datetime, error: dict) -> bool:
         """`queued` → `failed`, khi API ghi được job nhưng không gửi được message."""
@@ -88,10 +104,12 @@ class JobQueue(Protocol):
 
 # ---- DynamoDB ----
 
-_STR = ("job_id", "status", "start", "end", "created_at", "started_at", "finished_at")
+_STR = ("job_id", "status", "start", "end", "created_at", "started_at", "finished_at", "stage", "stage_started_at",
+        "next_retry_at")
 _NUM = ("user_id", "attempts", "expires_at")
 _JSON = ("result", "error")
-_NAMES = {"#s": "status", "#a": "attempts", "#t0": "started_at", "#t1": "finished_at", "#r": "result", "#e": "error"}
+_NAMES = {"#s": "status", "#a": "attempts", "#t0": "started_at", "#t1": "finished_at", "#r": "result", "#e": "error",
+          "#g": "stage", "#gt": "stage_started_at", "#n": "next_retry_at"}
 
 
 def _to_item(job: dict) -> dict:
@@ -148,15 +166,28 @@ class DynamoJobStore:
     def claim(self, job_id: str, now: datetime, stale_s: float) -> dict | None:
         r = self._call(
             "update_item", Key={"job_id": {"S": job_id}},
-            UpdateExpression="SET #s = :running, #t0 = :now, #a = #a + :one",
+            UpdateExpression="SET #s = :running, #t0 = :now, #a = #a + :one, #g = :stage, #gt = :now REMOVE #e, #n",
             ConditionExpression="#s = :queued OR (#s = :running AND #t0 < :stale)",
-            ExpressionAttributeNames={k: _NAMES[k] for k in ("#s", "#t0", "#a")},
+            ExpressionAttributeNames={k: _NAMES[k] for k in ("#s", "#t0", "#a", "#g", "#gt", "#e", "#n")},
             ExpressionAttributeValues={
                 ":running": {"S": "running"}, ":queued": {"S": "queued"}, ":one": {"N": "1"},
                 ":now": {"S": iso_ms(now)}, ":stale": {"S": iso_ms(now - timedelta(seconds=stale_s))},
+                ":stage": {"S": STAGES[0]},
             },
             ReturnValues="ALL_NEW")
         return _from_item(r["Attributes"]) if r else None
+
+    def set_stage(self, job_id: str, attempt: int, stage: str, now: datetime) -> bool:
+        if stage not in STAGES:
+            raise ValueError(stage)
+        r = self._call(
+            "update_item", Key={"job_id": {"S": job_id}},
+            UpdateExpression="SET #g = :stage, #gt = :now",
+            ConditionExpression="#s = :running AND #a = :attempt",
+            ExpressionAttributeNames={k: _NAMES[k] for k in ("#g", "#gt", "#s", "#a")},
+            ExpressionAttributeValues={":stage": {"S": stage}, ":now": {"S": iso_ms(now)},
+                                       ":running": {"S": "running"}, ":attempt": {"N": str(attempt)}})
+        return r is not None
 
     def finish(self, job_id: str, attempt: int, now: datetime, *, result: dict | None = None,
                error: dict | None = None) -> bool:
@@ -165,23 +196,42 @@ class DynamoJobStore:
         status, field, value = ("succeeded", "#r", result) if result is not None else ("failed", "#e", error)
         r = self._call(
             "update_item", Key={"job_id": {"S": job_id}},
-            UpdateExpression=f"SET #s = :status, #t1 = :now, {field} = :value",
+            UpdateExpression=f"SET #s = :status, #t1 = :now, {field} = :value REMOVE #g, #gt, #n",
             ConditionExpression="#s = :running AND #a = :attempt",
-            ExpressionAttributeNames={k: _NAMES[k] for k in ("#s", "#t1", "#a", field)},
+            ExpressionAttributeNames={k: _NAMES[k] for k in ("#s", "#t1", "#a", field, "#g", "#gt", "#n")},
             ExpressionAttributeValues={":status": {"S": status}, ":now": {"S": iso_ms(now)},
                                        ":value": {"S": json.dumps(value)}, ":running": {"S": "running"},
                                        ":attempt": {"N": str(attempt)}})
         return r is not None
 
-    def requeue(self, job_id: str, attempt: int) -> bool:
+    def requeue(self, job_id: str, attempt: int, error: dict, next_retry_at: datetime) -> bool:
         r = self._call(
             "update_item", Key={"job_id": {"S": job_id}},
-            UpdateExpression="SET #s = :queued",
+            UpdateExpression="SET #s = :queued, #e = :error, #n = :retry REMOVE #g, #gt",
             ConditionExpression="#s = :running AND #a = :attempt",
-            ExpressionAttributeNames={k: _NAMES[k] for k in ("#s", "#a")},
+            ExpressionAttributeNames={k: _NAMES[k] for k in ("#s", "#a", "#e", "#n", "#g", "#gt")},
             ExpressionAttributeValues={":queued": {"S": "queued"}, ":running": {"S": "running"},
-                                       ":attempt": {"N": str(attempt)}})
+                                       ":attempt": {"N": str(attempt)}, ":error": {"S": json.dumps(error)},
+                                       ":retry": {"S": iso_ms(next_retry_at)}})
         return r is not None
+
+    def fail_abandoned(self, job_id: str, now: datetime, stale_s: float, message: str) -> dict | None:
+        job = self.get(job_id)
+        if job is None or job["status"] not in ("queued", "running"):
+            return None
+        error = {"code": "worker_crashed", "message": message, **({"stage": job["stage"]} if "stage" in job else {})}
+        # điều kiện gồm attempts đã đọc: một lần claim xen giữa lúc đọc và lúc ghi thì không ghi đè
+        r = self._call(
+            "update_item", Key={"job_id": {"S": job_id}},
+            UpdateExpression="SET #s = :failed, #t1 = :now, #e = :error REMOVE #g, #gt, #n",
+            ConditionExpression="#a = :attempt AND (#s = :queued OR (#s = :running AND #t0 < :stale))",
+            ExpressionAttributeNames={k: _NAMES[k] for k in ("#s", "#t1", "#e", "#g", "#gt", "#n", "#a", "#t0")},
+            ExpressionAttributeValues={":failed": {"S": "failed"}, ":now": {"S": iso_ms(now)},
+                                       ":error": {"S": json.dumps(error)}, ":queued": {"S": "queued"},
+                                       ":running": {"S": "running"}, ":attempt": {"N": str(job["attempts"])},
+                                       ":stale": {"S": iso_ms(now - timedelta(seconds=stale_s))}},
+            ReturnValues="ALL_NEW")
+        return _from_item(r["Attributes"]) if r else None
 
     def fail_queued(self, job_id: str, now: datetime, error: dict) -> bool:
         r = self._call(

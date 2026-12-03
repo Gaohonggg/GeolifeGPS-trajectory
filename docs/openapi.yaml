@@ -193,9 +193,18 @@ paths:
       summary: Đọc trạng thái và kết quả của một job
       operationId: getPredictionJob
       description: |
-        `status` đi theo `queued` → `running` → `succeeded` | `failed`. Lỗi tạm thời khi chạy (đọc dữ liệu, nạp model)
-        được thử lại; trong lúc chờ lần thử sau, job quay về `queued` và `attempts` tăng dần. Hết số lần thử thì
-        job `failed`. Job được giữ 7 ngày kể từ lúc gửi, sau đó trả `404`.
+        `status` đi theo `queued` → `running` → `succeeded` | `failed`.
+
+        - Đang chạy: `stage` là bước hiện tại (`waiting_model` → `reading_points` → `predicting`), `stage_started_at`
+          là lúc bắt đầu bước đó.
+        - Lỗi tạm thời (đọc dữ liệu, nạp model) được thử lại: job quay về `queued`, `error` là lỗi của lần vừa chạy
+          (kèm `error.stage`), `next_retry_at` là lúc lần thử sau bắt đầu; `attempts` tăng dần. Hết số lần thử thì job
+          `failed`.
+        - Worker bị dừng giữa chừng ở mọi lần thử (timeout, hết bộ nhớ): job `failed` với `error.code = worker_crashed`
+          và `error.stage` là bước cuối cùng đã ghi.
+
+        Khi job chưa xong, header `Retry-After` gợi ý số giây nên chờ trước lần đọc sau. Job được giữ 7 ngày kể từ lúc
+        gửi, sau đó trả `404`.
       parameters:
         - name: jobId
           in: path
@@ -205,11 +214,21 @@ paths:
       responses:
         "200":
           description: Job đang chờ, đang chạy hoặc đã xong
+          headers:
+            Retry-After:
+              description: Chỉ có khi job chưa xong; số giây nên chờ trước lần đọc sau
+              schema:
+                type: integer
+                minimum: 1
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Job"
               examples:
+                running:
+                  $ref: "#/components/examples/JobRunning"
+                retrying:
+                  $ref: "#/components/examples/JobRetrying"
                 succeeded:
                   $ref: "#/components/examples/JobSucceeded"
                 failed:
@@ -381,7 +400,8 @@ components:
       type: object
       description: |
         Một job dự đoán. Trường chưa có giá trị thì không có trong response (vd. `started_at` khi còn `queued`).
-        `result` chỉ có khi `succeeded`, `error` chỉ có khi `failed`.
+        `result` chỉ có khi `succeeded`. `error` có khi `failed`, hoặc khi `queued` chờ thử lại sau lỗi tạm thời.
+        `stage`, `stage_started_at` chỉ có khi `running`; `next_retry_at` chỉ có khi `queued` chờ thử lại.
       required: [job_id, status, user_id, created_at, attempts]
       properties:
         job_id:
@@ -414,10 +434,35 @@ components:
           type: integer
           minimum: 0
           description: Số lần đã bắt đầu chạy
+        stage:
+          $ref: "#/components/schemas/JobStage"
+        stage_started_at:
+          type: string
+          format: date-time
+          description: Lúc bắt đầu bước `stage`
+        next_retry_at:
+          type: string
+          format: date-time
+          description: Lúc lần thử sau bắt đầu (job `queued` sau lỗi tạm thời)
         result:
           $ref: "#/components/schemas/UserPrediction"
         error:
-          $ref: "#/components/schemas/ErrorDetail"
+          $ref: "#/components/schemas/JobError"
+
+    JobStage:
+      type: string
+      enum: [waiting_model, reading_points, predicting]
+      description: |
+        Bước của lần chạy: `waiting_model` chờ model sẵn sàng (lâu khi worker mới khởi động), `reading_points` kiểm user
+        và đọc điểm GPS, `predicting` chạy model.
+
+    JobError:
+      allOf:
+        - $ref: "#/components/schemas/ErrorDetail"
+        - type: object
+          properties:
+            stage:
+              $ref: "#/components/schemas/JobStage"
 
     ErrorDetail:
       type: object
@@ -426,7 +471,7 @@ components:
         code:
           type: string
           enum: [invalid_request, invalid_time_range, unauthorized, forbidden, user_not_found, no_points,
-                 job_not_found, model_unavailable, data_unavailable, jobs_unavailable, internal_error]
+                 job_not_found, model_unavailable, data_unavailable, jobs_unavailable, worker_crashed, internal_error]
         message:
           type: string
           description: Mô tả cho người đọc; client chỉ nên rẽ nhánh theo `code`
@@ -577,6 +622,28 @@ components:
           abstain_reason: no_night_stay
         office:
           abstain_reason: insufficient_workdays
+    JobRunning:
+      summary: Job đang chạy model (user 153)
+      value:
+        job_id: 6d1f0a3c-2b4e-4c7a-9e85-0f3a1b2c4d5e
+        status: running
+        user_id: 153
+        created_at: "2026-11-27T03:10:00.000Z"
+        started_at: "2026-11-27T03:10:00.060Z"
+        attempts: 1
+        stage: predicting
+        stage_started_at: "2026-11-27T03:10:01.120Z"
+    JobRetrying:
+      summary: Lần chạy đầu không đọc được dữ liệu, chờ thử lại
+      value:
+        job_id: 0e7c5b2a-4d1f-4a9b-8c36-5f2e1d0a9b84
+        status: queued
+        user_id: 5
+        created_at: "2026-11-27T03:20:00.000Z"
+        started_at: "2026-11-27T03:20:00.050Z"
+        attempts: 1
+        next_retry_at: "2026-11-27T03:20:30.300Z"
+        error: { code: data_unavailable, message: "point data is unavailable", stage: reading_points }
     JobSucceeded:
       summary: Job đã chạy xong (user 5, toàn bộ dữ liệu, stay_point v1)
       value:
@@ -622,4 +689,4 @@ components:
         started_at: "2026-11-27T03:05:00.220Z"
         finished_at: "2026-11-27T03:05:00.390Z"
         attempts: 1
-        error: { code: no_points, message: "user 5 has no points between 2010-01-01T00:00:00+00:00 and 2010-02-01T00:00:00+00:00" }
+        error: { code: no_points, message: "user 5 has no points between 2010-01-01T00:00:00+00:00 and 2010-02-01T00:00:00+00:00", stage: reading_points }

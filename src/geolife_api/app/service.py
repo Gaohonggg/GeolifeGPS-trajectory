@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -72,9 +73,16 @@ def check_request(store: PointStore, user_id: int, start: str | None = None,
 
 
 def predict_user(store: PointStore, model: LoadedModel, user_id: int, start: str | None = None,
-                 end: str | None = None, *, monitor: Monitor | None = None, source: str = "sync") -> dict:
-    """Dự đoán home / office của một user. Có `monitor`: ghi dòng log dự đoán khi thành công (`geolife_api.monitoring.prediction_log`)."""
+                 end: str | None = None, *, monitor: Monitor | None = None, source: str = "sync",
+                 on_stage: Callable[[str], None] | None = None) -> dict:
+    """Dự đoán home / office của một user. Có `monitor`: ghi dòng log dự đoán khi thành công (`geolife_api.monitoring.prediction_log`).
+
+    `on_stage(stage)` được gọi khi bắt đầu mỗi bước: `reading_points` (kiểm user, đọc điểm), `predicting` (chạy model).
+    Worker dùng để ghi tiến độ của job; endpoint sync không truyền.
+    """
+    stage = on_stage or (lambda _: None)
     timer = Timer()
+    stage("reading_points")
     start, end = check_request(store, user_id, start, end)
     timer.lap("check")
     try:
@@ -85,6 +93,7 @@ def predict_user(store: PointStore, model: LoadedModel, user_id: int, start: str
     if points.empty:
         raise ApiError(404, "no_points", f"user {user_id} has no points between {_bound(start)} and {_bound(end)}")
     timer.lap("s3Read")
+    stage("predicting")
     result = {
         "user_id": user_id,
         "n_points": len(points),

@@ -6,6 +6,7 @@ model nên vẫn nhận job trong lúc đó.
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -129,7 +130,14 @@ def get_job(request: Request, job_id: Annotated[UUID, Path()]):
         raise ApiError(503, "jobs_unavailable", "job store is unavailable") from None
     if job is None:
         raise ApiError(404, "job_not_found", f"job {job_id} not found")
-    return jobs_lib.view(job)
+    headers = {}
+    if job["status"] in ("queued", "running"):
+        # gợi ý lúc nên đọc lại: lúc lần thử sau được giao nếu đang chờ thử lại, không thì sau 1 giây
+        wait = 1
+        if "next_retry_at" in job:
+            wait = max(1, math.ceil((jobs_lib.parse_iso_ms(job["next_retry_at"]) - datetime.now(UTC)).total_seconds()))
+        headers["Retry-After"] = str(wait)
+    return JSONResponse(content=jobs_lib.view(job), headers=headers)
 
 
 def create_app(store: PointStore | None = None, settings: Settings | None = None,
