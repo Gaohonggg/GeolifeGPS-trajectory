@@ -3,7 +3,7 @@
     API_URL=<url> uv run python scripts/run_job.py 83 [--start ...] [--end ...] [--poll 0.2] [--compare]
     API_URL=<url> uv run python scripts/run_job.py --job <job_id>      # chỉ theo dõi một job đã gửi
 
-Mỗi dòng in ra là một lần `status`, `stage`, `attempts` hoặc lỗi của job đổi so với lần đọc trước, kèm số giây kể từ lúc
+Mỗi dòng in ra là một lần `status`, `stage`, `attempts`, `model_version` hoặc lỗi của job đổi so với lần đọc trước, kèm số giây kể từ lúc
 gửi. Bước chỉ kéo dài ngắn hơn khoảng poll thì không thấy.
 
 Mốc thời gian lấy từ job (giờ của server): chờ trong hàng đợi = started_at − created_at, chạy = finished_at −
@@ -30,11 +30,13 @@ def _s(a: str, b: str) -> float:
 
 
 def _describe(job: dict) -> str:
-    """Một dòng mô tả trạng thái job: status, bước đang chạy, số lần chạy, lỗi và lúc thử lại."""
+    """Một dòng mô tả trạng thái job: status, bước đang chạy, số lần chạy, registry version, lỗi và lúc thử lại."""
     parts = [job["status"]]
     if "stage" in job:
         parts.append(job["stage"])
     parts.append(f"attempts={job['attempts']}")
+    if "model_version" in job:
+        parts.append(f"model=v{job['model_version']}")
     if "error" in job:
         e = job["error"]
         parts.append(f"error={e['code']}" + (f"@{e['stage']}" if "stage" in e else ""))

@@ -37,7 +37,7 @@ GIT_SHA     = $(shell git rev-parse --short=12 HEAD)
 IMAGE       = geolife-api:$(GIT_SHA)
 
 .PHONY: aws-whoami aws-build aws-push aws-export-points aws-export-drift-points aws-publish-model aws-promote \
-	aws-deploy aws-url aws-smoke aws-pause aws-resume aws-call-challenger aws-canary-check aws-job aws-job-watch aws-dlq aws-load \
+	aws-deploy aws-url aws-smoke aws-pause aws-resume aws-call-challenger aws-canary-check aws-canary-check-async aws-job aws-job-watch aws-dlq aws-load \
 	aws-dashboard aws-alarms aws-drift-baseline aws-drift
 
 aws-whoami:     ## tài khoản và user đang dùng
@@ -106,6 +106,10 @@ aws-call-challenger:  ## gọi thẳng version của @challenger, không qua chi
 N ?= 100
 aws-canary-check:  ## N request tuần tự qua HTTP API: tỉ lệ, 5xx, latency khi ấm theo Lambda version (N=100)
 	uv run python scripts/canary_check.py -n $(N)
+
+aws-canary-check-async: N = 40
+aws-canary-check-async:  ## N job tuần tự qua HTTP API: tỉ lệ, lỗi, thời gian chạy khi ấm theo registry version (N=40)
+	uv run python scripts/canary_check.py --async -n $(N)
 
 U ?= 83
 aws-job:        ## gửi một job qua HTTP API, in mỗi lần status / stage đổi, so với endpoint sync: make aws-job U=153 [ARGS="--poll 0.2"]
