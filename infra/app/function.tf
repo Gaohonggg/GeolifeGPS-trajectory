@@ -36,7 +36,8 @@ locals {
   ]
 }
 
-# Ngoài đọc artifacts: ghi / đọc job (UpdateItem để đánh dấu failed khi không gửi được message) và gửi message.
+# Ngoài đọc artifacts: ghi / đọc job (UpdateItem để đánh dấu failed khi không gửi được message), gửi message, ghi kết
+# quả của request sync vào bảng kết quả lưu sẵn (precompute.tf).
 resource "aws_iam_role_policy" "api" {
   name = "api"
   role = aws_iam_role.api.id
@@ -54,6 +55,11 @@ resource "aws_iam_role_policy" "api" {
         Effect   = "Allow"
         Action   = "sqs:SendMessage"
         Resource = aws_sqs_queue.jobs.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = "dynamodb:PutItem"
+        Resource = aws_dynamodb_table.predictions.arn
       },
       {
         Effect   = "Allow"
@@ -94,6 +100,9 @@ resource "aws_lambda_function" "api" {
       JOBS_TABLE     = aws_dynamodb_table.jobs.name
       JOBS_QUEUE_URL = aws_sqs_queue.jobs.url
       JOB_TTL_DAYS   = tostring(var.job_ttl_days)
+      # request sync không có start / end ghi kết quả vào bảng này (src/geolife_api/app/main.py)
+      PREDICTIONS_TABLE    = aws_dynamodb_table.predictions.name
+      PREDICTIONS_TTL_DAYS = tostring(var.predictions_ttl_days)
     }
   }
 

@@ -1,5 +1,6 @@
-# HTTP API: URL HTTPS công khai, chuyển mọi request tới alias live (payload v2).
-# Một route $default: mọi method và path tới FastAPI, nên path lạ vẫn trả 404 theo contract.
+# HTTP API: URL HTTPS công khai, chuyển request tới alias live của function API (payload v2).
+# Route $default: mọi method và path tới FastAPI, nên path lạ vẫn trả 404 theo contract. Riêng
+# GET /v1/users/{userId}/prediction có route của nó, tới function reader (precompute.tf).
 # HTTP API không lọc theo IP; giới hạn thiệt hại bằng throttling ở đây và reserved concurrency của function.
 
 resource "aws_apigatewayv2_api" "api" {

@@ -3,6 +3,8 @@
 # - Do app phát qua dòng log dự đoán theo EMF (src/geolife_api/monitoring/prediction_log.py): namespace Geolife, dimension
 #   Function (api / worker) và ModelVersion (registry version).
 # - Do job drift phát (drift.tf): DriftPSI theo ModelVersion.
+# - Kết quả lưu sẵn (precompute.tf): không phát metric riêng; tỉ lệ đọc được và lần chạy tính sẵn đọc từ log bằng Logs
+#   Insights (dòng event = "precomputed_lookup" của reader, event = "precompute" của worker).
 # Mỗi alarm gửi email qua SNS cả khi chuyển sang ALARM lẫn khi trở lại OK.
 
 resource "aws_sns_topic" "alerts" {
@@ -20,7 +22,13 @@ resource "aws_sns_topic_subscription" "email" {
 locals {
   api_gw_dims = { ApiId = aws_apigatewayv2_api.api.id, Stage = aws_apigatewayv2_stage.default.name }
   functions   = { api = aws_lambda_function.api.function_name, worker = aws_lambda_function.worker.function_name }
-  alarm_to    = [aws_sns_topic.alerts.arn]
+  # Function nhận request từ client (throttle là request bị từ chối) và mọi function có thể lỗi.
+  throttled = merge(local.functions, { reader = aws_lambda_function.reader.function_name })
+  erroring = merge(local.throttled, {
+    drift    = aws_lambda_function.drift.function_name
+    dispatch = aws_lambda_function.dispatch.function_name
+  })
+  alarm_to = [aws_sns_topic.alerts.arn]
 }
 
 # ---- Alarm ----
@@ -87,7 +95,7 @@ resource "aws_cloudwatch_metric_alarm" "api_5xx_rate" {
 
 # Lambda từ chối lần gọi vì hết concurrency (reserved concurrency, hoặc aws-pause đặt về 0).
 resource "aws_cloudwatch_metric_alarm" "throttles" {
-  for_each            = local.functions
+  for_each            = local.throttled
   alarm_name          = "${local.name}-${each.key}-throttles"
   alarm_description   = "Function ${each.value} bị throttle"
   namespace           = "AWS/Lambda"
@@ -105,7 +113,7 @@ resource "aws_cloudwatch_metric_alarm" "throttles" {
 
 # Lần gọi kết thúc bằng lỗi của function (exception không bắt, timeout, hết RAM); lỗi theo contract (4xx, 503) không tính.
 resource "aws_cloudwatch_metric_alarm" "errors" {
-  for_each            = merge(local.functions, { drift = aws_lambda_function.drift.function_name })
+  for_each            = local.erroring
   alarm_name          = "${local.name}-${each.key}-errors"
   alarm_description   = "Function ${each.value} có lần gọi lỗi"
   namespace           = "AWS/Lambda"
@@ -156,8 +164,26 @@ resource "aws_cloudwatch_metric_alarm" "dlq" {
   ok_actions          = local.alarm_to
 }
 
+# Có message trong DLQ tính sẵn: một user đã hết số lần chạy; kết quả cũ của user (nếu có) giữ nguyên.
+resource "aws_cloudwatch_metric_alarm" "precompute_dlq" {
+  alarm_name          = "${local.name}-precompute-dlq"
+  alarm_description   = "DLQ của hàng đợi tính sẵn có message"
+  namespace           = "AWS/SQS"
+  metric_name         = "ApproximateNumberOfMessagesVisible"
+  dimensions          = { QueueName = aws_sqs_queue.precompute_dlq.name }
+  statistic           = "Maximum"
+  period              = 60
+  evaluation_periods  = 1
+  threshold           = 0
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = local.alarm_to
+  ok_actions          = local.alarm_to
+}
+
 # ---- Dashboard ----
-# Hàng 1 traffic và latency, hàng 2 lỗi và độ bão hoà, hàng 3 input / output của model, hàng 4 drift và alarm.
+# Hàng 1 traffic và latency, hàng 2 lỗi và độ bão hoà, hàng 3 input / output của model, hàng 4 drift và alarm,
+# hàng 5 kết quả lưu sẵn.
 # Metric của app dùng SEARCH theo dimension ModelVersion, nên version mới (canary) tự hiện mà không sửa dashboard.
 
 locals {
@@ -301,10 +327,44 @@ locals {
         alarms = concat(
           [aws_cloudwatch_metric_alarm.api_latency_p95.arn, aws_cloudwatch_metric_alarm.api_5xx_rate.arn,
             aws_cloudwatch_metric_alarm.jobs_age.arn, aws_cloudwatch_metric_alarm.dlq.arn,
-          aws_cloudwatch_metric_alarm.drift.arn],
+          aws_cloudwatch_metric_alarm.drift.arn, aws_cloudwatch_metric_alarm.precompute_dlq.arn],
           [for a in aws_cloudwatch_metric_alarm.throttles : a.arn],
           [for a in aws_cloudwatch_metric_alarm.errors : a.arn],
         )
+      }
+    },
+    # Hàng 5
+    {
+      type = "log", x = 0, y = 24, width = 8, height = 6
+      properties = {
+        title = "Đọc kết quả lưu sẵn: số lần theo kết quả (5 phút)", region = local.region, view = "bar"
+        query = join(" | ", [
+          "SOURCE '${aws_cloudwatch_log_group.reader.name}'",
+          "filter event = \"precomputed_lookup\"",
+          "stats count(*) by outcome, bin(5m)",
+        ])
+      }
+    },
+    {
+      type = "metric", x = 8, y = 24, width = 8, height = 6
+      properties = {
+        title = "Reader: thời gian chạy (ms) và số lần gọi", region = local.region, view = "timeSeries", period = 60
+        metrics = [
+          ["AWS/Lambda", "Duration", "FunctionName", aws_lambda_function.reader.function_name, { stat = "p50", label = "p50" }],
+          ["...", { stat = "p95", label = "p95" }],
+          [".", "Invocations", ".", ".", { stat = "Sum", label = "lần gọi", yAxis = "right" }],
+        ]
+      }
+    },
+    {
+      type = "metric", x = 16, y = 24, width = 8, height = 6
+      properties = {
+        title = "Hàng đợi tính sẵn", region = local.region, view = "timeSeries", period = 60, stat = "Maximum"
+        metrics = [
+          ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", aws_sqs_queue.precompute.name, { label = "đang chờ" }],
+          [".", "ApproximateNumberOfMessagesNotVisible", ".", ".", { label = "đang xử lý" }],
+          [".", "ApproximateNumberOfMessagesVisible", ".", aws_sqs_queue.precompute_dlq.name, { label = "DLQ", color = "#d62728" }],
+        ]
       }
     },
   ]

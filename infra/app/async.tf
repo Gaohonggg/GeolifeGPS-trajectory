@@ -55,7 +55,8 @@ resource "aws_iam_role" "worker" {
   })
 }
 
-# Đọc artifacts như function API; đọc / ghi trạng thái job; nhận, xoá, đổi visibility của message.
+# Đọc artifacts như function API; đọc / ghi trạng thái job; nhận, xoá, đổi visibility của message ở hàng đợi job và hàng
+# đợi tính sẵn; ghi kết quả tính sẵn vào bảng kết quả (precompute.tf).
 resource "aws_iam_role_policy" "worker" {
   name = "worker"
   role = aws_iam_role.worker.id
@@ -71,7 +72,12 @@ resource "aws_iam_role_policy" "worker" {
         Effect = "Allow"
         Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes",
         "sqs:ChangeMessageVisibility"]
-        Resource = aws_sqs_queue.jobs.arn
+        Resource = [aws_sqs_queue.jobs.arn, aws_sqs_queue.precompute.arn]
+      },
+      {
+        Effect   = "Allow"
+        Action   = "dynamodb:PutItem"
+        Resource = aws_dynamodb_table.predictions.arn
       },
       {
         Effect   = "Allow"
@@ -88,7 +94,7 @@ resource "aws_cloudwatch_log_group" "worker" {
 }
 
 # Cùng image với function API, handler worker. Như function API, mỗi Lambda version chứa một model; alias live của
-# worker (dưới) chọn version cho từng job.
+# worker (dưới) chọn version cho từng message, của cả hàng đợi job lẫn hàng đợi tính sẵn.
 resource "aws_lambda_function" "worker" {
   function_name = "${local.name}-worker"
   role          = aws_iam_role.worker.arn
@@ -117,6 +123,10 @@ resource "aws_lambda_function" "worker" {
       JOB_RETRY_DELAY_S = tostring(var.job_retry_delay_s)
       # Job running lâu hơn timeout của worker thì lần chạy đó chắc chắn đã dừng.
       JOB_STALE_S = tostring(var.worker_timeout + 30)
+      # Nhánh tính sẵn (src/geolife_api/precompute/worker.py)
+      PREDICTIONS_TABLE    = aws_dynamodb_table.predictions.name
+      PREDICTIONS_TTL_DAYS = tostring(var.predictions_ttl_days)
+      PRECOMPUTE_QUEUE_URL = aws_sqs_queue.precompute.url
     }
   }
 

@@ -46,7 +46,7 @@ variable "canary_weight" {
 variable "paused" {
   type        = bool
   default     = false
-  description = "true: reserved concurrency của function về 0, mọi request bị từ chối"
+  description = "true: reserved concurrency của function API và reader về 0, mọi request bị từ chối; event source mapping tắt"
 }
 
 # ---- Function API ----
@@ -133,6 +133,44 @@ variable "job_retry_delay_s" {
 variable "job_ttl_days" {
   type    = number
   default = 7
+}
+
+# ---- Kết quả lưu sẵn (precompute.tf) ----
+
+variable "predictions_ttl_days" {
+  type        = number
+  default     = 7
+  description = "Kết quả lưu sẵn hết hạn sau chừng này ngày kể từ lúc tính; reader không trả kết quả đã hết hạn"
+}
+
+variable "precompute_users" {
+  type        = number
+  default     = 100
+  description = "Số user của nhóm tính sẵn, lấy mẫu từ manifest của bản dữ liệu"
+}
+
+variable "precompute_seed" {
+  type        = number
+  default     = 42
+  description = "Seed khi lấy mẫu nhóm tính sẵn; cùng manifest và seed thì cùng nhóm"
+}
+
+variable "precompute_max_concurrency" {
+  type        = number
+  default     = 5
+  description = "Số worker chạy message tính sẵn cùng lúc tối đa, tách khỏi worker_max_concurrency của job"
+}
+
+variable "reader_memory" {
+  type        = number
+  default     = 256
+  description = "Reader chỉ đọc một item DynamoDB, không nạp model"
+}
+
+variable "reader_reserved_concurrency" {
+  type        = number
+  default     = 20
+  description = "Trần số request đọc chạy cùng lúc"
 }
 
 # ---- Cảnh báo và dashboard (observability.tf) ----

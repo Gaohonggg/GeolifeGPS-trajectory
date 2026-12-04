@@ -37,3 +37,12 @@ output "jobs_dlq_url" { value = aws_sqs_queue.jobs_dlq.url }
 output "jobs_mapping_uuid" { value = aws_lambda_event_source_mapping.jobs.uuid }
 
 output "drift_function_name" { value = aws_lambda_function.drift.function_name }
+
+output "predictions_table" { value = aws_dynamodb_table.predictions.name }
+output "precompute_function_name" { value = aws_lambda_function.dispatch.function_name }
+output "precompute_queue_url" { value = aws_sqs_queue.precompute.url }
+output "precompute_dlq_url" { value = aws_sqs_queue.precompute_dlq.url }
+output "precompute_mapping_uuid" { value = aws_lambda_event_source_mapping.precompute.uuid }
+output "reader_function_name" { value = aws_lambda_function.reader.function_name }
+output "reader_reserved_concurrency" { value = var.reader_reserved_concurrency }
+output "serving_model_versions" { value = local.serving_model_versions }

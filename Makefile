@@ -38,7 +38,7 @@ IMAGE       = geolife-api:$(GIT_SHA)
 
 .PHONY: aws-whoami aws-build aws-push aws-export-points aws-export-drift-points aws-publish-model aws-promote \
 	aws-deploy aws-url aws-smoke aws-pause aws-resume aws-call-challenger aws-canary-check aws-canary-check-async aws-job aws-job-watch aws-dlq aws-load \
-	aws-dashboard aws-alarms aws-drift-baseline aws-drift
+	aws-dashboard aws-alarms aws-drift-baseline aws-drift aws-precompute aws-precompute-status
 
 aws-whoami:     ## tài khoản và user đang dùng
 	aws sts get-caller-identity
@@ -85,7 +85,9 @@ aws-smoke:      ## gọi các endpoint qua HTTP API, kiểm mã trả về
 		if [ "$$code" = "$$want" ]; then echo "ok   $$code $$*"; else echo "FAIL $$code (cần $$want) $$*"; fail=1; fi; }; \
 	expect 200 $(API_URL)/v1/health; \
 	expect 200 -X POST $(API_URL)/v1/users/$(SMOKE_USER)/predictions; \
+	expect 200 $(API_URL)/v1/users/$(SMOKE_USER)/prediction; \
 	expect 404 -X POST $(API_URL)/v1/users/999999/predictions; \
+	expect 404 $(API_URL)/v1/users/999999/prediction; \
 	expect 400 -X POST "$(API_URL)/v1/users/$(SMOKE_USER)/predictions?start=hom-qua"; \
 	expect 404 $(API_URL)/khong-co; \
 	expect 202 -X POST $(API_URL)/v1/users/$(SMOKE_USER)/prediction-jobs; \
@@ -124,6 +126,12 @@ aws-load:       ## load test sync và async (Locust), in bảng số liệu và 
 	@test -n "$(API_URL)" || { echo "stack app chưa có (make aws-promote)"; exit 1; }
 	API_URL=$(API_URL) uv run python measure_aws/load_test.py run --images docs/infra/lambda/images $(ARGS)
 
+aws-precompute: ## chạy tính sẵn cho nhóm user, chờ xong: make aws-precompute [ARGS="--users 20"]
+	uv run python scripts/precompute.py run $(ARGS)
+
+aws-precompute-status:  ## item của bảng kết quả theo nguồn ghi, model version, lần chạy; hàng đợi tính sẵn và DLQ
+	uv run python scripts/precompute.py status
+
 aws-dlq:        ## số message trong hàng đợi job và DLQ (đang hiện, đang được xử lý)
 	@for q in jobs_queue_url jobs_dlq_url; do \
 		echo "$$q: $$(aws sqs get-queue-attributes --queue-url $$($(APP) output -raw $$q) \
@@ -154,15 +162,20 @@ aws-drift:      ## chạy job drift ngay, in PSI theo model version: make aws-dr
 aws-pause:      ## chặn mọi request và dừng worker: reserved concurrency về 0, tắt event source mapping
 	echo 'paused = true' > $(PAUSE_VARS)
 	aws lambda put-function-concurrency --function-name geolife-api --reserved-concurrent-executions 0
-	aws lambda update-event-source-mapping --uuid $$($(APP) output -raw jobs_mapping_uuid) --no-enabled > /dev/null
+	aws lambda put-function-concurrency --function-name geolife-reader --reserved-concurrent-executions 0
+	for m in jobs_mapping_uuid precompute_mapping_uuid; do \
+		aws lambda update-event-source-mapping --uuid $$($(APP) output -raw $$m) --no-enabled > /dev/null; done
 	aws lambda put-function-concurrency --function-name geolife-worker --reserved-concurrent-executions 0
 
 aws-resume:     ## bật lại sau aws-pause
 	echo 'paused = false' > $(PAUSE_VARS)
 	aws lambda put-function-concurrency --function-name geolife-api \
 		--reserved-concurrent-executions $$($(APP) output -raw api_reserved_concurrency)
+	aws lambda put-function-concurrency --function-name geolife-reader \
+		--reserved-concurrent-executions $$($(APP) output -raw reader_reserved_concurrency)
 	aws lambda delete-function-concurrency --function-name geolife-worker
-	aws lambda update-event-source-mapping --uuid $$($(APP) output -raw jobs_mapping_uuid) --enabled > /dev/null
+	for m in jobs_mapping_uuid precompute_mapping_uuid; do \
+		aws lambda update-event-source-mapping --uuid $$($(APP) output -raw $$m) --enabled > /dev/null; done
 
 # ---- Terraform: make tf-<lệnh> S=<stack>, vd. make tf-plan S=foundation ----
 # bootstrap giữ state ở local; các stack khác lưu state trong bucket do bootstrap tạo.
