@@ -18,8 +18,9 @@ Trạng thái và điều kiện ghi:
   coi là dừng không ghi đè kết quả của lần chạy sau.
 
 Tiến độ của lần chạy: `stage` là bước đang chạy (`STAGES`), `stage_started_at` là lúc bắt đầu bước đó. `claim` đặt bước
-đầu tiên trong cùng lần ghi. Lỗi ghi kèm bước xảy ra lỗi (`error.stage`). Job về `queued` sau lỗi tạm thời giữ
-`error` của lần vừa lỗi và `next_retry_at` (lúc lần thử sau được giao); `claim` của lần sau xoá cả hai.
+đầu tiên và `model_version` (registry version mà worker nhận job đang chạy) trong cùng lần ghi. Lỗi ghi kèm bước xảy ra
+lỗi (`error.stage`). Job về `queued` sau lỗi tạm thời giữ `error` của lần vừa lỗi và `next_retry_at` (lúc lần thử sau
+được giao); `claim` của lần sau xoá cả hai.
 
 Kết quả và lỗi lưu dạng chuỗi JSON: kiểu Number của DynamoDB đọc ra thành `Decimal`, còn chuỗi JSON giữ nguyên số
 thực như response của endpoint sync.
@@ -73,9 +74,9 @@ class JobStore(Protocol):
 
     def get(self, job_id: str) -> dict | None: ...
 
-    def claim(self, job_id: str, now: datetime, stale_s: float) -> dict | None:
-        """Chuyển sang `running`, tăng `attempts`, `stage` về bước đầu; trả job sau khi ghi, None nếu job không ở trạng
-        thái nhận được."""
+    def claim(self, job_id: str, now: datetime, stale_s: float, model_version: int | None = None) -> dict | None:
+        """Chuyển sang `running`, tăng `attempts`, `stage` về bước đầu, ghi `model_version` nếu có; trả job sau khi
+        ghi, None nếu job không ở trạng thái nhận được."""
 
     def set_stage(self, job_id: str, attempt: int, stage: str, now: datetime) -> bool:
         """Ghi bước đang chạy của lần claim `attempt`."""
@@ -106,10 +107,10 @@ class JobQueue(Protocol):
 
 _STR = ("job_id", "status", "start", "end", "created_at", "started_at", "finished_at", "stage", "stage_started_at",
         "next_retry_at")
-_NUM = ("user_id", "attempts", "expires_at")
+_NUM = ("user_id", "attempts", "expires_at", "model_version")
 _JSON = ("result", "error")
 _NAMES = {"#s": "status", "#a": "attempts", "#t0": "started_at", "#t1": "finished_at", "#r": "result", "#e": "error",
-          "#g": "stage", "#gt": "stage_started_at", "#n": "next_retry_at"}
+          "#g": "stage", "#gt": "stage_started_at", "#n": "next_retry_at", "#m": "model_version"}
 
 
 def _to_item(job: dict) -> dict:
@@ -163,17 +164,24 @@ class DynamoJobStore:
         r = self._call("get_item", Key={"job_id": {"S": job_id}}, ConsistentRead=True)
         return _from_item(r["Item"]) if r and "Item" in r else None
 
-    def claim(self, job_id: str, now: datetime, stale_s: float) -> dict | None:
+    def claim(self, job_id: str, now: datetime, stale_s: float, model_version: int | None = None) -> dict | None:
+        sets = "#s = :running, #t0 = :now, #a = #a + :one, #g = :stage, #gt = :now"
+        names = ["#s", "#t0", "#a", "#g", "#gt", "#e", "#n"]
+        values = {
+            ":running": {"S": "running"}, ":queued": {"S": "queued"}, ":one": {"N": "1"},
+            ":now": {"S": iso_ms(now)}, ":stale": {"S": iso_ms(now - timedelta(seconds=stale_s))},
+            ":stage": {"S": STAGES[0]},
+        }
+        if model_version is not None:
+            sets += ", #m = :model"
+            names.append("#m")
+            values[":model"] = {"N": str(model_version)}
         r = self._call(
             "update_item", Key={"job_id": {"S": job_id}},
-            UpdateExpression="SET #s = :running, #t0 = :now, #a = #a + :one, #g = :stage, #gt = :now REMOVE #e, #n",
+            UpdateExpression=f"SET {sets} REMOVE #e, #n",
             ConditionExpression="#s = :queued OR (#s = :running AND #t0 < :stale)",
-            ExpressionAttributeNames={k: _NAMES[k] for k in ("#s", "#t0", "#a", "#g", "#gt", "#e", "#n")},
-            ExpressionAttributeValues={
-                ":running": {"S": "running"}, ":queued": {"S": "queued"}, ":one": {"N": "1"},
-                ":now": {"S": iso_ms(now)}, ":stale": {"S": iso_ms(now - timedelta(seconds=stale_s))},
-                ":stage": {"S": STAGES[0]},
-            },
+            ExpressionAttributeNames={k: _NAMES[k] for k in names},
+            ExpressionAttributeValues=values,
             ReturnValues="ALL_NEW")
         return _from_item(r["Attributes"]) if r else None
 

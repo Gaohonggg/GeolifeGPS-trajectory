@@ -402,6 +402,7 @@ components:
         Một job dự đoán. Trường chưa có giá trị thì không có trong response (vd. `started_at` khi còn `queued`).
         `result` chỉ có khi `succeeded`. `error` có khi `failed`, hoặc khi `queued` chờ thử lại sau lỗi tạm thời.
         `stage`, `stage_started_at` chỉ có khi `running`; `next_retry_at` chỉ có khi `queued` chờ thử lại.
+        `model_version` có từ lần chạy đầu tiên.
       required: [job_id, status, user_id, created_at, attempts]
       properties:
         job_id:
@@ -434,6 +435,12 @@ components:
           type: integer
           minimum: 0
           description: Số lần đã bắt đầu chạy
+        model_version:
+          type: integer
+          minimum: 1
+          description: |
+            Registry version của model chạy lần gần nhất. Model được chọn lúc lần chạy bắt đầu, theo champion /
+            challenger lúc đó: job gửi trước khi đổi model nhưng chạy sau thì dùng model mới.
         stage:
           $ref: "#/components/schemas/JobStage"
         stage_started_at:
@@ -631,6 +638,7 @@ components:
         created_at: "2026-11-27T03:10:00.000Z"
         started_at: "2026-11-27T03:10:00.060Z"
         attempts: 1
+        model_version: 1
         stage: predicting
         stage_started_at: "2026-11-27T03:10:01.120Z"
     JobRetrying:
@@ -642,6 +650,7 @@ components:
         created_at: "2026-11-27T03:20:00.000Z"
         started_at: "2026-11-27T03:20:00.050Z"
         attempts: 1
+        model_version: 1
         next_retry_at: "2026-11-27T03:20:30.300Z"
         error: { code: data_unavailable, message: "point data is unavailable", stage: reading_points }
     JobSucceeded:
@@ -654,6 +663,7 @@ components:
         started_at: "2026-11-27T03:00:00.410Z"
         finished_at: "2026-11-27T03:00:01.152Z"
         attempts: 1
+        model_version: 1
         result:
           user_id: 5
           n_points: 109040
@@ -689,4 +699,5 @@ components:
         started_at: "2026-11-27T03:05:00.220Z"
         finished_at: "2026-11-27T03:05:00.390Z"
         attempts: 1
+        model_version: 1
         error: { code: no_points, message: "user 5 has no points between 2010-01-01T00:00:00+00:00 and 2010-02-01T00:00:00+00:00", stage: reading_points }

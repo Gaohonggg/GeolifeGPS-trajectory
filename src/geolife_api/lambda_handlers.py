@@ -24,6 +24,10 @@ dòng log dự đoán ghi kèm (`geolife_api.monitoring.prediction_log`).
 Function worker dùng cùng image với `image_config.command = geolife_api.lambda_handlers.worker`. Event source mapping
 của Lambda đọc hàng đợi SQS và gọi `worker` với các record (`geolife_api.jobs.worker`). Pha init nạp model theo cùng cách;
 job đầu tiên chờ model nếu pha init hết hạn trước khi nạp xong.
+
+Mỗi execution environment nạp đúng một model (`MODEL_URI`). Code thuật toán đi kèm từng model version (`code_paths`
+của MLflow) và được import theo tên package `geolife`; hai version trong cùng tiến trình sẽ dùng chung module đã
+import trước. Vì vậy hai model của canary nằm ở hai Lambda version, kể cả với worker.
 """
 from __future__ import annotations
 
@@ -157,8 +161,10 @@ def _init(name: str) -> Handler:
             raise RuntimeError("worker needs JOBS_TABLE and JOBS_QUEUE_URL")
         config = WorkerConfig(max_receives=s.job_max_receives, retry_delay_s=s.job_retry_delay_s,
                               stale_s=s.job_stale_s)
+        version = prediction_log.registry_version(s.model_uri)
         handler = make_worker_handler(Worker(state.store, state.jobs, state.queue, loader.get, config,
-                                             monitor=state.monitor))
+                                             monitor=state.monitor,
+                                             model_version=int(version) if version else None))
     if loader.wait(s.init_budget_s - (time.perf_counter() - _IMPORT_START)) and name == "api":
         _take_model(state, loader)
     timings = {"importS": round(t0 - _IMPORT_START, 3), "initS": round(time.perf_counter() - _IMPORT_START, 3),

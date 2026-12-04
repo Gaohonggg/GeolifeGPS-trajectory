@@ -4,13 +4,17 @@ Event source mapping của Lambda đọc hàng đợi và gọi worker với m�
 `{"batchItemFailures": [{"itemIdentifier": <messageId>}]}` cho các record cần giao lại; record không có trong danh
 sách thì Lambda xoá khỏi hàng đợi. Hàm cần bật `ReportBatchItemFailures` trên event source mapping.
 
+Mỗi worker chạy một model version. Canary chia job ở tầng Lambda: event source mapping gọi alias `live` của function
+worker, alias chia `canary_weight` % lần gọi sang Lambda version chứa model của challenger. Model của job vì vậy được
+chọn lúc worker nhận message, theo alias tại thời điểm đó, không theo lúc gửi job.
+
 Mỗi record:
 
 1. Lần nhận thứ `max_receives + 1` (hàng đợi đặt `maxReceiveCount = max_receives + 1`): các lần trước không ghi được
    kết quả, tức worker bị dừng giữa chừng (timeout, hết RAM). Không chạy model; ghi job `failed` với
    `worker_crashed` và bước cuối cùng đã ghi, rồi trả message để lần nhận sau SQS chuyển vào DLQ.
-2. `claim` job (`geolife_api.jobs.store`), đặt `stage = waiting_model`. Không claim được (message trùng, job đã xong,
-   job không tồn tại): bỏ qua và xoá message, model không chạy.
+2. `claim` job (`geolife_api.jobs.store`), đặt `stage = waiting_model` và `model_version` của worker. Không claim được
+   (message trùng, job đã xong, job không tồn tại): bỏ qua và xoá message, model không chạy.
 3. Chờ model, rồi chạy `predict_user`; mỗi bước ghi `stage` vào bảng (`reading_points`, `predicting`).
 4. Kết quả:
 
@@ -55,11 +59,13 @@ class _LostClaim(Exception):
 class Worker:
     def __init__(self, store: PointStore, jobs: jobs_lib.JobStore, queue: jobs_lib.JobQueue,
                  get_model: Callable[[], LoadedModel], config: WorkerConfig | None = None,
-                 monitor: Monitor | None = None):
-        """`get_model` trả model đang serve, raise nếu chưa nạp được (lỗi tạm thời). `monitor`: ghi log dự đoán."""
+                 monitor: Monitor | None = None, model_version: int | None = None):
+        """`get_model` trả model đang serve, raise nếu chưa nạp được (lỗi tạm thời). `monitor`: ghi log dự đoán.
+        `model_version`: registry version của model, ghi vào job khi claim."""
         self.store, self.jobs, self.queue, self.get_model = store, jobs, queue, get_model
         self.config = config or WorkerConfig()
         self.monitor = monitor
+        self.model_version = model_version
 
     def handle(self, event: dict) -> dict:
         failures = [{"itemIdentifier": r["messageId"]} for r in event.get("Records", []) if not self.process(r)]
@@ -98,13 +104,14 @@ class Worker:
 
     def _run(self, job_id: str, record: dict, receives: int) -> bool:
         started = datetime.now(UTC)
-        job = self.jobs.claim(job_id, started, self.config.stale_s)
+        job = self.jobs.claim(job_id, started, self.config.stale_s, self.model_version)
         if job is None:
             log.info("job %s skipped: not claimable (duplicate message or already done)", job_id,
                      extra={"jobId": job_id, "receiveCount": receives})
             return True
         attempt = job["attempts"]
         ctx = {"jobId": job_id, "userId": job["user_id"], "attempt": attempt, "receiveCount": receives,
+               "modelVersion": self.model_version,
                "queueWaitMs": _ms(jobs_lib.parse_iso_ms(job["created_at"]), started)}
         stage = [job["stage"]]   # bước đang chạy, để ghi vào error khi lỗi
 

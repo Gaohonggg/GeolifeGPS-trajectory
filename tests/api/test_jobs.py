@@ -109,10 +109,11 @@ def api(aws, store=None, model=None):
     return TestClient(create_app(state=state))
 
 
-def worker(aws, store=None, model=None, get_model=None, retry_delay_s=0):
+def worker(aws, store=None, model=None, get_model=None, retry_delay_s=0, model_version=1):
     model = model or CountingModel()
     return Worker(store or FakeStore({5: points()}), aws.jobs, aws.queue, get_model or (lambda: model),
-                  WorkerConfig(max_receives=MAX_RECEIVES, retry_delay_s=retry_delay_s, stale_s=150))
+                  WorkerConfig(max_receives=MAX_RECEIVES, retry_delay_s=retry_delay_s, stale_s=150),
+                  model_version=model_version)
 
 
 def drain(aws, w: Worker, limit: int = 10) -> int:
@@ -311,7 +312,31 @@ def test_lambda_worker_handler(aws, lambda_env):  # noqa: F811
     # nguồn điểm của function là thư mục rỗng: user 5 không có, job failed ngay vì lỗi của input
     event = aws.receive()
     assert handler(event, None) == {"batchItemFailures": []}
-    assert aws.jobs.get(job_id)["error"]["code"] == "user_not_found"
+    job = aws.jobs.get(job_id)
+    assert job["error"]["code"] == "user_not_found"
+    assert job["model_version"] == 1          # registry version trong MODEL_URI của function
+
+
+# ---- model version ----
+
+def test_job_records_model_version_of_worker(aws):
+    with api(aws) as c:
+        job_id = c.post("/v1/users/5/prediction-jobs").json()["job_id"]
+        assert "model_version" not in c.get(f"/v1/jobs/{job_id}").json()
+        drain(aws, worker(aws, model_version=3))
+        assert c.get(f"/v1/jobs/{job_id}").json()["model_version"] == 3
+
+
+def test_retry_runs_model_of_worker_that_receives_it(aws):
+    # lần chạy đầu ở version cũ lỗi tạm thời; giữa hai lần, alias của worker đổi sang version chứa model mới
+    with api(aws) as c:
+        job_id = c.post("/v1/users/5/prediction-jobs").json()["job_id"]
+    old = worker(aws, store=FlakyStore({5: points()}, fail_times=1), model_version=1)
+    aws.ack(event := aws.receive(), old.handle(event))
+    assert aws.jobs.get(job_id)["model_version"] == 1
+    drain(aws, worker(aws, model_version=3))
+    job = aws.jobs.get(job_id)
+    assert job["status"] == "succeeded" and job["attempts"] == 2 and job["model_version"] == 3
 
 
 # ---- tiến độ ----
