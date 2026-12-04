@@ -1,10 +1,11 @@
 """Đưa alias trên registry ra function Lambda: alias live chạy model của @champion, alias challenger chạy model
-của @challenger, live chia `canary_weight` % request sang challenger.
+của @challenger, live chia `canary_weight` % request (API) và job (worker) sang challenger.
 
     uv run python scripts/promote.py [--champion-only] [--auto-approve]
 
-Function là một kệ; mỗi Lambda version là một hộp đã đóng, chứa một image và một registry version, không sửa được
-và không bị xoá. Alias live / challenger là nhãn dán lên hộp.
+Mỗi function (API, worker) là một kệ; mỗi Lambda version là một hộp đã đóng, chứa một image và một registry version,
+không sửa được và không bị xoá. Alias live / challenger là nhãn dán lên hộp. Hai function dùng chung
+`latest_model_version`, nên một lần đóng hộp đóng cùng lúc ở cả hai kệ; các bước 3–4 chạy cho từng kệ.
 
 1. Đổi @champion / @challenger thành số version (không có @champion thì dừng, AWS giữ nguyên); version nào chưa có
    bản phát hành trên S3 thì phát hành (geolife.publish).
@@ -37,7 +38,8 @@ from geolife import publish
 from geolife.paths import ROOT
 from geolife.register import env, load_env_file
 
-FUNCTION = "geolife-api"
+# Function → khoá Lambda version của function đó trong nhãn live / challenger của tfvars.
+FUNCTIONS = {"geolife-api": "lambda_version", "geolife-worker": "worker_version"}
 APP_DIR = ROOT / "infra" / "app"
 TFVARS = APP_DIR / "models.auto.tfvars.json"
 
@@ -120,9 +122,9 @@ def assign_labels(champion: int, challenger: int | None, current: Labels | None,
     return Labels(live, live if challenger is None else box_for(challenger))
 
 
-def describe(lam, qualifier: str) -> Box:
+def describe(lam, function: str, qualifier: str) -> Box:
     """Cấu hình của một Lambda version (hoặc $LATEST), tách MODEL_URI ra khỏi phần còn lại."""
-    fn = lam.get_function(FunctionName=FUNCTION, Qualifier=qualifier)
+    fn = lam.get_function(FunctionName=function, Qualifier=qualifier)
     c = fn["Configuration"]
     env_vars = dict(c.get("Environment", {}).get("Variables", {}))
     uri = env_vars.pop("MODEL_URI", "")
@@ -140,11 +142,11 @@ def describe(lam, qualifier: str) -> Box:
     return Box(qualifier, json.dumps(config, sort_keys=True), uri)
 
 
-def list_boxes(lam) -> list[Box]:
+def list_boxes(lam, function: str) -> list[Box]:
     """Mọi Lambda version đã đóng của function (bỏ $LATEST)."""
     versions = [v["Version"] for page in lam.get_paginator("list_versions_by_function").paginate(
-        FunctionName=FUNCTION) for v in page["Versions"] if v["Version"] != "$LATEST"]
-    return [describe(lam, v) for v in versions]
+        FunctionName=function) for v in page["Versions"] if v["Version"] != "$LATEST"]
+    return [describe(lam, function, v) for v in versions]
 
 
 def read_tfvars() -> dict:
@@ -155,11 +157,12 @@ def write_tfvars(tfvars: dict) -> None:
     TFVARS.write_text(json.dumps(tfvars, indent=2) + "\n")
 
 
-def current_labels(tfvars: dict) -> Labels | None:
-    live = tfvars.get("live", {}).get("lambda_version")
+def current_labels(tfvars: dict, key: str = "lambda_version") -> Labels | None:
+    """Nhãn đang dán trên một kệ; `key` là khoá Lambda version của function đó (FUNCTIONS)."""
+    live = tfvars.get("live", {}).get(key)
     if live is None:
         return None
-    challenger = (tfvars.get("challenger") or {}).get("lambda_version", live)
+    challenger = (tfvars.get("challenger") or {}).get(key, live)
     return Labels(live, challenger)
 
 
@@ -171,6 +174,12 @@ def terraform(*args: str, capture: bool = False) -> str:
 
 def apply(auto_approve: bool) -> None:
     terraform("apply", *(["-auto-approve"] if auto_approve else []))
+
+
+def published_versions() -> dict[str, int]:
+    """Version vừa đóng từ $LATEST của mỗi function, theo khoá trong tfvars."""
+    out = json.loads(terraform("output", "-json", "published_versions", capture=True))
+    return {"lambda_version": int(out["api"]), "worker_version": int(out["worker"])}
 
 
 def main(argv=None):
@@ -197,46 +206,54 @@ def main(argv=None):
     tfvars = read_tfvars()
     if not tfvars:
         # Lần deploy đầu, function chưa có: đóng version đầu tiên với model của @champion.
-        # lambda_version null: stack app cho alias live trỏ vào version vừa đóng.
-        tfvars = {"latest_model_version": champion, "live": {"lambda_version": None, "model_version": champion}}
+        # Version null: stack app cho alias live trỏ vào version vừa đóng.
+        tfvars = {"latest_model_version": champion, "live": {"model_version": champion}}
         write_tfvars(tfvars)
         apply(a.auto_approve)
-        tfvars["live"]["lambda_version"] = int(terraform("output", "-raw", "published_version", capture=True))
+        tfvars["live"].update(published_versions())
         write_tfvars(tfvars)
     apply(a.auto_approve)
 
     lam = session.client("lambda")
-    latest_config = describe(lam, "$LATEST").config
-    boxes = list_boxes(lam)
+    latest_config = {f: describe(lam, f, "$LATEST").config for f in FUNCTIONS}
+    boxes = {f: list_boxes(lam, f) for f in FUNCTIONS}
 
-    def find(version: int, prefer: list[int | None]) -> int | None:
-        return find_box(boxes, latest_config, model_uri(bucket, model_name, version), prefer)
-
-    def close(version: int) -> int:
+    def close(version: int) -> dict[str, int]:
+        """Đóng hộp chứa `version` ở mọi kệ; trả Lambda version mới theo khoá của từng function."""
         if tfvars["latest_model_version"] == version:
             # $LATEST đã chứa model này với cấu hình hiện tại mà không có hộp nào khớp: Lambda không đóng thêm
             # khi cấu hình không đổi, nên không có cách đóng hộp ở đây.
             raise SystemExit(f"$LATEST đã chứa v{version} nhưng không có Lambda version nào khớp; kiểm tra function")
-        # Hai nhãn giữ hộp cũ trong lúc đóng.
+        # Các nhãn giữ hộp cũ trong lúc đóng.
         tfvars["latest_model_version"] = version
         write_tfvars(tfvars)
         apply(a.auto_approve)
-        box = int(terraform("output", "-raw", "published_version", capture=True))
-        boxes.append(describe(lam, str(box)))
-        return box
+        closed = published_versions()
+        for f, key in FUNCTIONS.items():
+            boxes[f].append(describe(lam, f, str(closed[key])))
+        return closed
 
-    labels = assign_labels(champion, challenger, current_labels(tfvars), find, close)
+    labels = {}
+    for f, key in FUNCTIONS.items():
+        print(f"{f}:")
+        labels[key] = assign_labels(
+            champion, challenger, current_labels(tfvars, key),
+            find=lambda version, prefer, f=f: find_box(boxes[f], latest_config[f],
+                                                       model_uri(bucket, model_name, version), prefer),
+            close=lambda version, key=key: close(version)[key])
 
-    tfvars["live"] = {"lambda_version": labels.live, "model_version": champion}
-    tfvars["challenger"] = {"lambda_version": labels.challenger,
-                            "model_version": champion if challenger is None else challenger}
+    tfvars["live"] = {key: lb.live for key, lb in labels.items()} | {"model_version": champion}
+    tfvars["challenger"] = {key: lb.challenger for key, lb in labels.items()} | {
+        "model_version": champion if challenger is None else challenger}
     write_tfvars(tfvars)
     apply(a.auto_approve)
-    if labels.challenger == labels.live:
-        print(f"live → Lambda version {labels.live} (registry v{champion}) 100%; challenger trùng live")
-    else:
-        print(f"live → Lambda version {labels.live} (registry v{champion}), chia canary_weight % sang "
-              f"challenger → Lambda version {labels.challenger} (registry v{challenger})")
+    for f, key in FUNCTIONS.items():
+        lb = labels[key]
+        if lb.challenger == lb.live:
+            print(f"{f}: live → Lambda version {lb.live} (registry v{champion}) 100%; challenger trùng live")
+        else:
+            print(f"{f}: live → Lambda version {lb.live} (registry v{champion}), chia canary_weight % sang "
+                  f"challenger → Lambda version {lb.challenger} (registry v{challenger})")
 
 
 if __name__ == "__main__":

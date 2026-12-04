@@ -4,12 +4,15 @@ output "image" { value = local.image }
 output "function_name" { value = aws_lambda_function.api.function_name }
 output "api_reserved_concurrency" { value = var.api_reserved_concurrency }
 
-# Version vừa đóng từ $LATEST; make aws-promote đọc để ghi vào models.auto.tfvars.json.
-output "published_version" { value = aws_lambda_function.api.version }
+# Version vừa đóng từ $LATEST của từng function; make aws-promote đọc để ghi vào models.auto.tfvars.json.
+output "published_versions" {
+  value = { api = aws_lambda_function.api.version, worker = aws_lambda_function.worker.version }
+}
 
 output "live" {
   value = {
     lambda_version = aws_lambda_alias.live.function_version
+    worker_version = aws_lambda_alias.worker_live.function_version
     model_version  = var.live.model_version
     canary_weight  = local.canary ? var.canary_weight : 0
   }
@@ -18,6 +21,7 @@ output "live" {
 output "challenger" {
   value = {
     lambda_version = aws_lambda_alias.challenger.function_version
+    worker_version = local.worker_challenger_version
     model_version  = var.challenger != null ? var.challenger.model_version : var.live.model_version
   }
 }

@@ -87,8 +87,8 @@ resource "aws_cloudwatch_log_group" "worker" {
   retention_in_days = var.api_log_retention_days
 }
 
-# Cùng image với function API, handler worker. Không có alias: worker luôn chạy model của @champion
-# (live.model_version), nên trong lúc canary job không đi vào version mới.
+# Cùng image với function API, handler worker. Như function API, mỗi Lambda version chứa một model; alias live của
+# worker (dưới) chọn version cho từng job.
 resource "aws_lambda_function" "worker" {
   function_name = "${local.name}-worker"
   role          = aws_iam_role.worker.arn
@@ -97,6 +97,7 @@ resource "aws_lambda_function" "worker" {
   architectures = ["arm64"]
   memory_size   = var.worker_memory
   timeout       = var.worker_timeout
+  publish       = true
 
   # -1: không đặt trước concurrency; số job chạy cùng lúc giới hạn bằng maximum_concurrency của event source mapping.
   reserved_concurrent_executions = var.paused ? 0 : -1
@@ -108,7 +109,7 @@ resource "aws_lambda_function" "worker" {
 
   environment {
     variables = {
-      MODEL_URI         = "s3://${local.bucket}/${local.model_prefix}/v=${var.live.model_version}/model"
+      MODEL_URI         = "s3://${local.bucket}/${local.model_prefix}/v=${var.latest_model_version}/model"
       POINTS_URI        = local.points_uri
       JOBS_TABLE        = aws_dynamodb_table.jobs.name
       JOBS_QUEUE_URL    = aws_sqs_queue.jobs.url
@@ -129,12 +130,36 @@ resource "aws_lambda_function" "worker" {
   depends_on = [aws_iam_role_policy.worker]
 }
 
-# Lambda đọc hàng đợi (long polling) và gọi worker. batch_size 1: mỗi lần gọi một job, lỗi của job này không kéo
-# job khác giao lại. ReportBatchItemFailures: worker báo message nào cần giao lại thay vì cả batch.
+locals {
+  worker_live_version = var.live.worker_version != null ? tostring(var.live.worker_version) : aws_lambda_function.worker.version
+  # Không có @challenger: worker không chia job.
+  worker_challenger_version = (try(var.challenger.worker_version, null) != null ?
+  tostring(var.challenger.worker_version) : local.worker_live_version)
+  worker_canary = local.worker_challenger_version != local.worker_live_version && var.canary_weight > 0
+}
+
+# Alias live của worker, cùng tỉ lệ với alias live của API: mỗi lần event source mapping gọi worker (một job), Lambda
+# chọn ngẫu nhiên version, canary_weight % sang version chứa model của @challenger. Lần nhận lại của cùng một job là
+# lần gọi mới nên có thể vào version khác.
+resource "aws_lambda_alias" "worker_live" {
+  name             = "live"
+  function_name    = aws_lambda_function.worker.function_name
+  function_version = local.worker_live_version
+
+  dynamic "routing_config" {
+    for_each = local.worker_canary ? [1] : []
+    content {
+      additional_version_weights = { (local.worker_challenger_version) = var.canary_weight / 100 }
+    }
+  }
+}
+
+# Lambda đọc hàng đợi (long polling) và gọi worker qua alias live. batch_size 1: mỗi lần gọi một job, lỗi của job này
+# không kéo job khác giao lại. ReportBatchItemFailures: worker báo message nào cần giao lại thay vì cả batch.
 # maximum_concurrency: trần số worker chạy cùng lúc, để job dồn không chiếm hết concurrency của tài khoản.
 resource "aws_lambda_event_source_mapping" "jobs" {
   event_source_arn        = aws_sqs_queue.jobs.arn
-  function_name           = aws_lambda_function.worker.arn
+  function_name           = aws_lambda_alias.worker_live.arn
   batch_size              = 1
   function_response_types = ["ReportBatchItemFailures"]
   enabled                 = !var.paused

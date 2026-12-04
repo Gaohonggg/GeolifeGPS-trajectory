@@ -141,6 +141,18 @@ def test_current_labels_from_tfvars():
                                    "challenger": {"lambda_version": 7, "model_version": 3}}) == Labels(6, 7)
 
 
+def test_current_labels_of_worker_shelf():
+    tfvars = {"live": {"lambda_version": 18, "worker_version": 2, "model_version": 1},
+              "challenger": {"lambda_version": 19, "worker_version": 3, "model_version": 3}}
+    assert promote.current_labels(tfvars, "worker_version") == Labels(2, 3)
+    # stack chưa có version của worker: kệ worker coi như chưa có nhãn
+    assert promote.current_labels({"live": {"lambda_version": 18, "model_version": 1}}, "worker_version") is None
+
+
+def test_every_function_has_a_version_key():
+    assert set(promote.FUNCTIONS.values()) == {"lambda_version", "worker_version"}
+
+
 def test_no_function_yet_means_new_version():
     assert find_box([], CFG_A, V1, prefer=[None]) is None
 
