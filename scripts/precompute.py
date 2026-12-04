@@ -24,6 +24,7 @@ import boto3
 from geolife.paths import ROOT
 
 APP_DIR = ROOT / "infra" / "app"
+STALL_S = 30
 
 
 def tf_outputs() -> dict:
@@ -61,11 +62,18 @@ def run(session, out: dict, users: int | None, wait: bool, timeout_s: float) -> 
     if not wait:
         return
     db, sqs = session.client("dynamodb"), session.client("sqs")
-    while True:
-        done = [i for i in scan(db, out["predictions_table"]) if i.get("run_id") == run_id]
+    # Số message của SQS là số xấp xỉ, cập nhật trễ vài giây đến cả phút: hàng đợi báo trống chưa có nghĩa lần chạy đã
+    # xong. Dừng khi đủ item, hoặc khi hàng đợi báo trống và không có item mới trong STALL_S giây (các user còn lại lỗi
+    # input hoặc đang chờ thử lại).
+    last_progress, done = time.monotonic(), []
+    while time.monotonic() - t0 < timeout_s:
+        current = [i for i in scan(db, out["predictions_table"]) if i.get("run_id") == run_id]
+        if len(current) > len(done):
+            last_progress = time.monotonic()
+        done = current
         visible, in_flight = queue_counts(sqs, out["precompute_queue_url"])
         print(f"  {time.monotonic() - t0:6.1f}s  xong {len(done)}/{n}, hàng đợi {visible} chờ, {in_flight} đang chạy")
-        if len(done) >= n or (visible == 0 and in_flight == 0) or time.monotonic() - t0 > timeout_s:
+        if len(done) >= n or (visible == in_flight == 0 and time.monotonic() - last_progress > STALL_S):
             break
         time.sleep(2)
     by_model = Counter(int(i["model_version"]) for i in done)
