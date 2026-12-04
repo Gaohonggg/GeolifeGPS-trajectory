@@ -176,6 +176,39 @@ Trong lúc canary, `Duration` p50 của hai hộp gần nhau (khoảng 220 và 2
 
 Ảnh vẽ bằng `aws cloudwatch get-metric-widget-image`: metric `AWS/Lambda` `Invocations` (Sum, mỗi phút, phút trống điền 0) và `Duration` (p50, p95 trên cả khoảng 08:12–08:15), dimension `FunctionName = geolife-api`, `Resource = geolife-api:live`, `ExecutedVersion = 6 | 7`.
 
+### Job bất đồng bộ
+
+Đo ngày 2026-12-04, image `620549307e68`. Kệ worker: hộp 2 (registry v1) mang `live`, chia 20% sang hộp 1 (registry v3); hai hộp 2 048 MB. `make aws-canary-check-async N=40`:
+
+| Registry | Lambda version (worker) | Job | Lỗi phía server | p50 chờ hàng đợi | p50 chạy khi ấm | p95 chạy khi ấm |
+| --- | --- | --- | --- | --- | --- | --- |
+| v1 | 2 | 35 (88%) | 0 | 0,02 s | 0,21 s | 2,20 s |
+| v3 | 1 | 5 (12%) | 0 | 0,03 s | 0,17 s | 0,26 s |
+
+```
+ok   tỉ lệ tới version mới 12% so với 20% (cho phép ±19 điểm %)
+ok   lỗi phía server của version mới: 0
+ok   p95 thời gian chạy job khi ấm: mới 0.26 s, cũ 2.20 s (tối đa 1.5×)
+```
+
+- Với 40 job, 5 job vào v3 vẫn nằm trong sai số cho phép; p95 của v3 chỉ tính trên 4 job ấm, nên đủ để thấy version mới chạy được và không lỗi, chưa đủ để so latency. Khi cần so latency, tăng N.
+- Mỗi hộp nạp đúng model của nó: log init của worker ghi `v=1/model` ở environment của hộp 2 và `v=3/model` ở environment của hộp 1 (pha init 8,5 s và 7,5 s).
+
+**Job nằm trong hàng đợi khi đổi model:**
+
+1. Tắt event source mapping, gửi job cho user 83 lúc alias `live` của worker trỏ vào hộp 1 (v3). Job ở `queued`.
+2. Đổi alias sang hộp 2 (v1), như một lần promote đổi `@champion`, rồi bật lại mapping.
+3. Job chạy ở hộp 2:
+
+```
+   0.18s  queued  attempts=0
+   1.30s  running  reading_points  attempts=1  model=v1
+   2.38s  succeeded  attempts=1  model=v1
+chờ trong hàng đợi 29.29s, chạy 0.35s, tổng phía server 29.64s, phía client 2.38s
+```
+
+Sau đó `terraform apply` trả alias về theo `models.auto.tfvars.json`. Tắt mapping phải chờ thêm sau khi trạng thái thành `Disabled`: job gửi ngay lúc đó vẫn được một lần poll còn dở nhận và chạy.
+
 ## 8. Giới hạn
 
 - Alias chia ngẫu nhiên theo từng lần gọi. Trong lúc canary, cùng một user có thể nhận kết quả của hai model ở hai lần gọi; trường `model` trong response cho biết kết quả đến từ đâu.
