@@ -15,11 +15,11 @@ Bốn tín hiệu cần theo dõi ở một API là latency (bao lâu), traffic 
 
 ## 2. Dòng log dự đoán
 
-Mỗi lần dự đoán thành công, ở endpoint sync cũng như ở worker, ghi đúng một dòng log JSON `event = "prediction"` ([`src/geolife_api/monitoring/prediction_log.py`](../../../../src/geolife_api/monitoring/prediction_log.py)). Request lỗi (4xx, 503) không có dòng này; lỗi của chúng nằm trong metric của API Gateway và Lambda.
+Mỗi lần dự đoán thành công, ở endpoint sync cũng như ở worker (job và lần chạy tính sẵn, [`precompute.md`](../precompute/precompute.md)), ghi đúng một dòng log JSON `event = "prediction"` ([`src/geolife_api/monitoring/prediction_log.py`](../../../../src/geolife_api/monitoring/prediction_log.py)). Request lỗi (4xx, 503) không có dòng này; lỗi của chúng nằm trong metric của API Gateway và Lambda.
 
 | Nhóm trường | Trường | Dùng cho |
 | --- | --- | --- |
-| Định danh | `source` (sync / job), `userId`, `Function`, `ModelVersion`, `algorithm`, `algorithmVersion`, `lambdaVersion` | Tách theo model version, theo hộp của canary |
+| Định danh | `source` (sync / job / precompute), `userId`, `Function`, `ModelVersion`, `algorithm`, `algorithmVersion`, `lambdaVersion` | Tách theo model version, theo hộp của canary |
 | Tóm tắt input | `inputNPoints`, `inputNDays`, `inputMedianDtS`, `inputNightFrac`, `inputRogKm` | Theo dõi phân bố của input |
 | Output | `homeAbstainReason`, `officeAbstainReason`, `HomeAbstain`, `OfficeAbstain`, `HomeConfidence`, `OfficeConfidence` | Theo dõi phân bố của output |
 | Thời gian | `RequestMs`, `checkMs`, `S3ReadMs`, `InferenceMs`, `SummaryMs`, `ColdStart` | Latency theo từng phần |
@@ -92,7 +92,7 @@ Ví dụ một dòng (rút gọn, user 83, registry v1):
 
 ## 3. Dashboard `geolife`
 
-Bốn hàng, theo bốn tín hiệu ở mục 1 và phần riêng của model ([`observability.tf`](../../../../infra/app/observability.tf)). Metric của app dùng `SEARCH` theo dimension, nên model version mới (canary) tự hiện mà không sửa dashboard.
+Năm hàng, theo bốn tín hiệu ở mục 1, phần riêng của model và kết quả lưu sẵn ([`observability.tf`](../../../../infra/app/observability.tf)). Metric của app dùng `SEARCH` theo dimension, nên model version mới (canary) tự hiện mà không sửa dashboard.
 
 | Hàng | Widget |
 | --- | --- |
@@ -100,6 +100,7 @@ Bốn hàng, theo bốn tín hiệu ở mục 1 và phần riêng của model ([
 | 2 | Concurrency và throttle của hai function; lỗi function và cold start; hàng đợi job (đang chờ, đang xử lý, DLQ, tuổi message cũ nhất) |
 | 3 | `NPoints` p50 / p95; tỉ lệ abstain home / office theo model version; confidence trung vị theo model version |
 | 4 | Drift theo model version (do job drift phát); trạng thái các alarm |
+| 5 | Kết quả lưu sẵn: số lần đọc theo `outcome` (Logs Insights trên log của reader); `Duration` p50 / p95 và `Invocations` của reader; hàng đợi tính sẵn và DLQ |
 
 `make aws-dashboard` in link của dashboard trên console.
 
@@ -149,10 +150,11 @@ Mọi alarm gửi email qua SNS `geolife-alerts` khi chuyển sang ALARM và khi
 | --- | --- | --- | --- |
 | `geolife-api-latency-p95` | p95 `Latency` của HTTP API > 10 000 ms ở 3 trong 5 phút | p95 khi ấm khoảng 2 giây; user nặng nhất chạy 4–7 giây ([`sizing.md`](../serving/sizing.md) L2; M1); timeout của API Gateway 30 giây | Xem `RequestMs` theo model version trên dashboard: một version chậm (canary) thì giảm `canary_weight`; cả hai chậm thì xem concurrency và cold start |
 | `geolife-api-5xx-rate` | `100 × 5xx / Count` > 1% ở 2 trong 3 phút; chỉ tính phút có từ 5 request | 5xx không thuộc contract khi mọi thứ bình thường; 5 request tránh để 1 lỗi trên 2 request thành 50% | Xem log lỗi của function; nếu cùng lúc với throttle thì là hết concurrency |
-| `geolife-{api,worker}-throttles` | `Throttles` > 0 trong 1 phút | Throttle nghĩa là request bị từ chối mà không chạy code | Đã `aws-pause`? Nếu không: tải vượt reserved concurrency (30) |
-| `geolife-{api,worker}-errors` | `Errors` > 0 trong 1 phút | Lỗi function là exception không bắt, timeout, hết RAM; lỗi theo contract không tính | Xem dòng `platform.report` và stack trace trong log group |
+| `geolife-{api,worker,reader}-throttles` | `Throttles` > 0 trong 1 phút | Throttle nghĩa là request bị từ chối mà không chạy code | Đã `aws-pause`? Nếu không: tải vượt reserved concurrency (30 ở API, 20 ở reader) |
+| `geolife-{api,worker,reader,drift,dispatch}-errors` | `Errors` > 0 trong 1 phút | Lỗi function là exception không bắt, timeout, hết RAM; lỗi theo contract không tính | Xem dòng `platform.report` và stack trace trong log group |
 | `geolife-jobs-oldest-age` | Message cũ nhất trong hàng đợi > 600 giây, 2 phút liền | Worker chạy tối đa 10 job cùng lúc; job nặng nhất chạy dưới 10 giây | Worker đang tắt (`aws-pause`) hoặc job dồn quá sức `worker_max_concurrency` |
 | `geolife-jobs-dlq` | DLQ có message | Message vào DLQ là job đã hết 3 lần thử | Đọc message và log của job đó ([`async_jobs.md`](../async/async_jobs.md)) |
+| `geolife-precompute-dlq` | DLQ của hàng đợi tính sẵn có message | Message vào DLQ là user đã hết 3 lần chạy | Đọc log `event = "precompute"` của user đó ([`precompute.md`](../precompute/precompute.md) mục 5) |
 
 `make aws-alarms` liệt kê trạng thái các alarm.
 
@@ -208,3 +210,5 @@ Mọi alarm gửi email qua SNS `geolife-alerts` khi chuyển sang ALARM và khi
 - Dòng log dự đoán rẻ so với metric ở lưu lượng của dự án.
 
 **⇒** Giữ hai dimension; theo user hay theo lý do abstain thì đọc từ log. Thêm metric riêng chỉ khi cần alarm hoặc biểu đồ liên tục trên nó.
+
+Kết quả lưu sẵn thêm 4 alarm (0,40 USD/tháng) và không thêm metric riêng: tỉ lệ đọc được lấy từ log của reader, và dòng log dự đoán của lần chạy tính sẵn dùng các tổ hợp (`Function = worker`, `ModelVersion`) mà job đã có ([`precompute.md`](../precompute/precompute.md) P4).

@@ -26,6 +26,7 @@
 | ⚡ **Serverless** | Lambda container arm64 sau HTTP API Gateway; không VPC, không thành phần tính tiền theo giờ |
 | 🐤 **Canary trên alias** | `@champion` / `@challenger` trên registry → Lambda version bất biến → alias `live` chia `canary_weight` % |
 | 📬 **Sync + async** | Endpoint sync, và job async qua SQS → worker → DynamoDB, có DLQ và chống xử lý trùng |
+| 🗂️ **Kết quả lưu sẵn** | Server tính trước cho một nhóm user, app đọc bằng một GetItem; không có kết quả thì fallback sync và ghi lại |
 | 📈 **Monitoring & drift** | Metric EMF theo model version, alarm → SNS, dashboard; job PSI mỗi phút so với baseline |
 
 ---
@@ -87,6 +88,15 @@ flowchart TB
   end
   api -->|"tạo / đọc job"| async
 
+  subgraph pre["Kết quả lưu sẵn"]
+    direction LR
+    disp["Lambda dispatcher<br/>make aws-precompute"] --> pq[["SQS geolife-precompute"]] --> pworker["Lambda geolife-worker"]
+    pworker --> preds[("DynamoDB geolife-predictions")]
+    reader["Lambda geolife-reader"] -->|GetItem| preds
+  end
+  apigw -->|"GET /v1/users/{id}/prediction"| reader
+  api -->|"sync không start / end: ghi"| preds
+
   subgraph obs["Monitoring"]
     direction LR
     cw[("CloudWatch<br/>log · EMF · dashboard")] --> drift["Lambda geolife-drift<br/>PSI mỗi phút"] --> alarm{{"Alarm → SNS → email"}}
@@ -96,8 +106,8 @@ flowchart TB
 
   classDef aws fill:#fff4e5,stroke:#f59e0b,color:#3b2600
   classDef store fill:#e8f1fb,stroke:#3b82f6,color:#0b2545
-  class apigw,live,champ,chal,worker,drift,alarm aws
-  class s3,ecr,ddb,sqs,dlq,cw store
+  class apigw,live,champ,chal,worker,drift,alarm,disp,pworker,reader aws
+  class s3,ecr,ddb,sqs,dlq,cw,pq,preds store
 ```
 
 Không có VPC, load balancer hay database: khi không có request, hệ thống chỉ tốn lưu trữ, metric riêng và job drift. Sơ đồ đầy đủ (Function URL cho challenger, EventBridge Scheduler, Terraform), bảng thành phần, quyết định và chi phí: [**docs/infra/lambda/overview.md**](docs/infra/lambda/overview.md).
@@ -106,7 +116,7 @@ Không có VPC, load balancer hay database: khi không có request, hệ thống
 | --- | --- |
 | `bootstrap` | bucket state |
 | `foundation` | bucket artifacts, ECR, budget |
-| `app` | function Lambda (alias `live` / `challenger`), Function URL, HTTP API, SQS + DynamoDB + worker, alarm, SNS, dashboard, job drift theo lịch |
+| `app` | function Lambda (alias `live` / `challenger`), Function URL, HTTP API, SQS + DynamoDB + worker, kết quả lưu sẵn (bảng, hàng đợi, dispatcher, reader), alarm, SNS, dashboard, job drift theo lịch |
 
 > Phương án ECS Fargate + RDS (nhánh `fargate`, chỉ để đọc): [docs/infra/fargate/](docs/infra/fargate/overview.md).
 
@@ -163,7 +173,8 @@ uv run jupyter nbconvert --to notebook --execute --inplace preprocess/v_1/prepro
 | Method | Đường dẫn | Việc làm |
 | --- | --- | --- |
 | `GET` | `/v1/health` | kiểm tra sống |
-| `POST` | `/v1/users/{userId}/predictions` | chạy model trong request, trả home / office (`?start=&end=` tuỳ chọn) |
+| `GET` | `/v1/users/{userId}/prediction` | kết quả lưu sẵn của user, không chạy model; `404` thì gọi endpoint sync |
+| `POST` | `/v1/users/{userId}/predictions` | chạy model trong request, trả home / office (`?start=&end=` tuỳ chọn); không có `start` / `end` thì ghi kết quả vào bảng lưu sẵn |
 | `POST` | `/v1/users/{userId}/prediction-jobs` | nhận job, trả `202` + `job_id` |
 | `GET` | `/v1/jobs/{jobId}` | trạng thái và kết quả job |
 
@@ -211,11 +222,12 @@ Quy trình đầy đủ: [deployment](docs/infra/lambda/release/deployment.md) �
 | Lệnh | Việc làm |
 | --- | --- |
 | `make aws-job U=83` | gửi một job async, poll tới khi xong, so với endpoint sync |
+| `make aws-precompute` · `make aws-precompute-status` | chạy tính sẵn cho nhóm user và chờ xong; đếm kết quả lưu sẵn theo nguồn, model, lần chạy |
 | `make aws-load` | load test sync và async (Locust) |
 | `make aws-dashboard` · `make aws-alarms` · `make aws-dlq` | dashboard CloudWatch, trạng thái alarm, hàng đợi job và DLQ |
 | `make aws-drift-baseline` · `make aws-drift` | dựng baseline drift, chạy job drift (PSI theo model version) |
 
-Mọi số đo trong `docs/` lấy trên AWS bằng `measure_aws/` (`monitoring.ipynb`, `drift.ipynb`, load test); kết quả thô ở `measure_aws/results/` (không commit).
+Mọi số đo trong `docs/` lấy trên AWS bằng `measure_aws/` (`monitoring.ipynb`, `drift.ipynb`, `precompute.ipynb`, load test); kết quả thô ở `measure_aws/results/` (không commit).
 
 </details>
 
@@ -231,6 +243,7 @@ Mọi số đo trong `docs/` lấy trên AWS bằng `measure_aws/` (`monitoring.
 | Model & tuning | `models_tuning/<tên>/v_<k>/` | [stay_point v1](docs/models/stay_point_v1.md) · [v2](docs/models/stay_point_v2.md) · [dbscan v1](docs/models/dbscan_v1.md) · [v2](docs/models/dbscan_v2.md) |
 | API | `src/geolife_api/` | [api_design](docs/api_design.md) · [openapi.yaml](docs/openapi.yaml) |
 | Hạ tầng AWS | `infra/`, `scripts/`, `measure_aws/` | [Lambda (main)](docs/infra/lambda/overview.md) · [Fargate (nhánh `fargate`)](docs/infra/fargate/overview.md) |
+| Kết quả lưu sẵn | `src/geolife_api/precompute/` | [precompute](docs/infra/lambda/precompute/precompute.md) |
 | Monitoring | `src/geolife_api/monitoring/` | [monitoring](docs/infra/lambda/monitoring/monitoring.md) · [drift](docs/infra/lambda/monitoring/drift.md) |
 
 <details>
@@ -243,9 +256,10 @@ Mọi số đo trong `docs/` lấy trên AWS bằng `measure_aws/` (`monitoring.
 │   │                   # models/ (base, stay_point, dbscan), home_office, confidence, evaluation, run;
 │   │                   # tuning/ (phép đo khi chọn tham số); register / publish (phát hành model)
 │   ├── geolife_api/    # nội dung image Lambda: app/ (FastAPI, nạp model, nguồn điểm S3 / local),
-│   │                   # jobs/ (hàng đợi, worker), monitoring/ (log dự đoán + EMF, job drift), lambda_handlers
+│   │                   # jobs/ (hàng đợi, worker), precompute/ (bảng kết quả lưu sẵn, dispatcher, reader),
+│   │                   # monitoring/ (log dự đoán + EMF, job drift), lambda_handlers
 │   └── geolife_ops/    # công cụ máy dev: export_points, drift_scenarios, drift_baseline
-├── scripts/            # promote.py, canary_check.py, run_job.py
+├── scripts/            # promote.py, canary_check.py, run_job.py, precompute.py
 ├── infra/              # Terraform: bootstrap, foundation, app
 ├── docker/             # Dockerfile của API
 ├── measure_aws/        # phép đo trên AWS (py + notebook)
@@ -283,3 +297,5 @@ Chạy API ở `http://localhost:8000` với điểm ở `data/serving/v_1/` (`m
 ```bash
 make api
 ```
+
+API ở local không có bảng kết quả lưu sẵn: `POST` không ghi gì, và `GET /v1/users/{userId}/prediction` (route riêng tới function reader trên AWS) trả `404`.

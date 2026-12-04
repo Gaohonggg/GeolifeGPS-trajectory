@@ -186,7 +186,7 @@ pre.code{font-family:"JetBrains Mono",monospace;font-size:13.5px;line-height:1.5
     <div class="r" style="background:var(--amber-s)"><span class="no" style="color:var(--amber)">03</span><b>Preprocess</b><p>Làm sạch theo bằng chứng từ EDA. Chia dev / holdout không rò rỉ</p></div>
     <div class="r" style="background:var(--violet-s)"><span class="no" style="color:var(--violet)">04</span><b>Model</b><p>Thuật toán stay_point và DBSCAN. Tuning trên dev, kiểm một lần trên holdout</p></div>
     <div class="r" style="background:var(--rose-s)"><span class="no" style="color:var(--rose)">05</span><b>API &amp; Registry</b><p>Contract OpenAPI. Model được quản lý version trên MLflow registry</p></div>
-    <div class="r" style="background:var(--indigo-s)"><span class="no" style="color:var(--indigo)">06</span><b>AWS Lambda</b><p>Phục vụ sync và async, phát hành canary, giám sát, phát hiện drift. Có đo trên AWS</p></div>
+    <div class="r" style="background:var(--indigo-s)"><span class="no" style="color:var(--indigo)">06</span><b>AWS Lambda</b><p>Phục vụ sync, async và kết quả lưu sẵn, phát hành canary, giám sát, phát hiện drift. Có đo trên AWS</p></div>
   </div>
 </section>
 
@@ -690,12 +690,13 @@ while i &lt; n:
 <!-- ================= 20 ================= -->
 <section class="slide" data-c="api">
   <span class="tag">05 · API (OpenAPI 3.1)</span>
-  <h2>Bốn endpoint, một dạng lỗi chung</h2>
+  <h2>Năm endpoint, một dạng lỗi chung</h2>
   <div class="body" style="margin-top:8px">
     <div class="col w55">
       <table class="t sm">
         <tr><th>Endpoint</th><th>Dùng để</th><th>Thành công</th></tr>
-        <tr><td><code>POST /v1/users/{id}/predictions</code></td><td>Chạy model ngay, trả home / office trong response. Tuỳ chọn <code>start</code>, <code>end</code></td><td>200</td></tr>
+        <tr><td><code>GET /v1/users/{id}/prediction</code></td><td>Đọc kết quả server đã tính sẵn, không chạy model. Không có thì gọi sync</td><td>200 / 404</td></tr>
+        <tr><td><code>POST /v1/users/{id}/predictions</code></td><td>Chạy model ngay, trả home / office trong response. Tuỳ chọn <code>start</code>, <code>end</code>; không có thì lưu lại kết quả</td><td>200</td></tr>
         <tr><td><code>POST /v1/users/{id}/prediction-jobs</code></td><td>Gửi job chạy nền, cho user lớn hoặc chạy hàng loạt</td><td>202 + <code>job_id</code></td></tr>
         <tr><td><code>GET /v1/jobs/{jobId}</code></td><td>Xem trạng thái job: queued, running, succeeded, failed</td><td>200</td></tr>
         <tr><td><code>GET /v1/health</code></td><td>Model đã nạp chưa, đọc được dữ liệu chưa. Không cần xác thực</td><td>200 / 503</td></tr>
@@ -704,6 +705,7 @@ while i &lt; n:
         <tr><th>Mã</th><th><code>error.code</code></th><th>Khi nào</th></tr>
         <tr><td>400</td><td><code>invalid_request</code>, <code>invalid_time_range</code></td><td>Sai kiểu, thời gian thiếu offset, start ≥ end</td></tr>
         <tr><td>404</td><td><code>user_not_found</code>, <code>no_points</code></td><td>Không có user, không có điểm trong khoảng</td></tr>
+        <tr><td>404 / 503</td><td><code>not_precomputed</code>, <code>precomputed_stale</code>, <code>precomputed_unavailable</code></td><td>Không có kết quả lưu sẵn dùng được: gọi sync</td></tr>
         <tr><td>500</td><td><code>internal_error</code></td><td>Lỗi không lường trước, không lộ stack trace</td></tr>
         <tr><td>503</td><td><code>model_unavailable</code>, <code>data_unavailable</code></td><td>Model đang nạp, không đọc được S3: thử lại sau</td></tr>
       </table>
@@ -797,10 +799,11 @@ while i &lt; n:
     <tr><th style="width:190px">Dịch vụ</th><th>Làm gì trong dự án</th><th>Vì sao chọn</th></tr>
     <tr><td><b>API Gateway</b> HTTP API</td><td>URL HTTPS công khai, giới hạn tốc độ, ghi access log, đổi HTTP thành event cho Lambda</td><td>Trỏ thẳng vào alias của Lambda. Tính tiền theo request, không theo giờ như load balancer</td></tr>
     <tr><td><b>Lambda</b> geolife-api</td><td>Chạy app FastAPI (qua Mangum) từ container image arm64. Model nằm sẵn trong RAM</td><td>Không có request thì không tốn tiền. Mỗi environment xử lý một request nên request nặng không tranh RAM. Dùng image vì thư viện vượt 250 MB của gói zip</td></tr>
-    <tr><td><b>Lambda</b> geolife-worker</td><td>Cùng image, chạy job lấy từ hàng đợi</td><td>Timeout, số lượng chạy cùng lúc và quyền tách riêng khỏi API</td></tr>
+    <tr><td><b>Lambda</b> geolife-worker</td><td>Cùng image, chạy job và message tính sẵn lấy từ hàng đợi</td><td>Timeout, số lượng chạy cùng lúc và quyền tách riêng khỏi API</td></tr>
+    <tr><td><b>Lambda</b> geolife-reader</td><td>Đọc kết quả lưu sẵn của một user, không nạp model</td><td>Không chờ nạp model khi khởi động, không chiếm chỗ chạy của sync</td></tr>
     <tr><td><b>S3</b></td><td>Model đã phát hành, điểm GPS (mỗi user một file parquet), baseline drift</td><td>Lambda đọc thẳng, không cần VPC. Đọc theo row group nên chỉ tải đúng phần cần</td></tr>
     <tr><td><b>SQS</b> + DLQ</td><td>Hàng đợi job. Job lỗi 3 lần chuyển vào DLQ</td><td>Thấy được độ sâu hàng đợi, số lần thử, message lỗi. Lambda tự lấy message</td></tr>
-    <tr><td><b>DynamoDB</b></td><td>Trạng thái và kết quả của job, tự xoá sau 7 ngày (TTL)</td><td>Ghi có điều kiện chặn xử lý trùng. On-demand, không tốn tiền khi rảnh</td></tr>
+    <tr><td><b>DynamoDB</b></td><td>Trạng thái và kết quả của job; kết quả lưu sẵn theo user. Tự xoá sau 7 ngày (TTL)</td><td>Ghi có điều kiện chặn xử lý trùng. Đọc theo khoá vài ms. On-demand, không tốn tiền khi rảnh, không cần VPC như Redis</td></tr>
     <tr><td><b>ECR</b></td><td>Lưu container image, tag theo git commit, không cho ghi đè</td><td>Biết chính xác code nào đang chạy</td></tr>
     <tr><td><b>CloudWatch</b> + SNS</td><td>Log, metric của app, dashboard, alarm gửi email</td><td>Metric tách được theo từng version đang chạy</td></tr>
     <tr><td><b>EventBridge Scheduler</b></td><td>Mỗi phút gọi Lambda drift so dự đoán gần đây với baseline</td><td>Chạy theo lịch mà không cần server</td></tr>
@@ -896,6 +899,38 @@ while i &lt; n:
     </div>
   </div>
   <div class="src">Nguồn: <code>src/geolife_api/jobs/</code> · <code>docs/infra/lambda/async/async_jobs.md</code> · ví dụ từ <code>docs/openapi.yaml</code></div>
+</section>
+
+<!-- ================= kết quả lưu sẵn ================= -->
+<section class="slide" data-c="aws">
+  <span class="tag">06 · AWS Lambda · kết quả lưu sẵn</span>
+  <h2>Kết quả lưu sẵn: server tính trước, app đọc ngay, thiếu thì gọi sync</h2>
+  <div class="body" style="margin-top:6px">
+    <div class="col w55">
+      <ol class="steps">
+        <li><code>make aws-precompute</code> gọi dispatcher: lấy mẫu 100 user (seed cố định) từ manifest của dữ liệu, gửi mỗi user một message vào SQS <code>geolife-precompute</code>.</li>
+        <li>Worker (alias <code>live</code>, cùng canary 80/20 như job) đọc điểm, chạy model, ghi kết quả của user vào DynamoDB <code>geolife-predictions</code> kèm model, bản dữ liệu, hạn 7 ngày.</li>
+        <li>Mở app: <code>GET /v1/users/{id}/prediction</code> tới Lambda <b>reader</b> (256 MB, không nạp model), một GetItem. Chỉ trả khi model và bản dữ liệu còn đang phục vụ, chưa hết hạn.</li>
+        <li>Không có kết quả (<code>404</code> / <code>503</code>): client gọi <code>POST /predictions</code>. Request không có <code>start</code> / <code>end</code> ghi lại kết quả, lần mở sau đọc được.</li>
+      </ol>
+      <div class="callout"><b>Vì sao DynamoDB, không Redis:</b> đọc theo khoá vài ms, không tính tiền khi rảnh, không phải đưa Lambda vào VPC. <b>Vì sao reader riêng:</b> function API nạp model khi khởi động (8,7 s); reader khởi động 1,2 s và không chiếm chỗ chạy của sync.</div>
+    </div>
+    <div class="col">
+      <table class="t sm">
+        <tr><th>Đo trên AWS</th><th class="n">Kết quả</th></tr>
+        <tr><td>Lần chạy 100 user, worker ấm / lạnh</td><td class="n">14 s / 45–49 s</td></tr>
+        <tr><td>User chạy trên challenger</td><td class="n">17–18%</td></tr>
+        <tr><td>Reader chạy (trung vị)</td><td class="n">16 ms</td></tr>
+        <tr><td><code>GET</code> phía client (trung vị)</td><td class="n">260–360 ms</td></tr>
+        <tr><td><code>POST</code> sync phía client, ấm (trung vị)</td><td class="n">678 ms</td></tr>
+        <tr><td>Fallback 404 → sync → 200 <code>source = sync</code></td><td class="n">20 / 20</td></tr>
+        <tr><td>1 triệu lần đọc / 1 triệu request sync</td><td class="n">1,6 / 9,8 USD</td></tr>
+        <tr><td>Một lần chạy 100 user</td><td class="n">0,004 USD</td></tr>
+      </table>
+      <p class="small muted">Lần chạy lâu khi worker lạnh vì cold start (8,7 s mỗi environment), không vì model: tổng thời gian chạy model của 100 user là 48 s, chia cho 5 slot chỉ khoảng 10 s. Trần số lần đọc là throttling 30 request/giây của API Gateway.</p>
+    </div>
+  </div>
+  <div class="src">Nguồn: <code>src/geolife_api/precompute/</code> · <code>docs/infra/lambda/precompute/precompute.md</code> · <code>measure_aws/precompute.ipynb</code></div>
 </section>
 
 <!-- ================= 27 ================= -->

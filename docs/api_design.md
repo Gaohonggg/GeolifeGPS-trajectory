@@ -33,6 +33,7 @@ Model version không nằm trong đường dẫn vì chọn model là việc c�
 - **Client chỉ gửi `userId`** và tuỳ chọn `start` / `end`. Server tự đọc điểm GPS của user: client không phải gửi hàng triệu điểm, và mọi lần gọi dùng cùng một nguồn dữ liệu đã làm sạch ([`preprocess_v1.md`](preprocess_v1.md)).
 - **Thời gian theo ISO 8601, bắt buộc có offset** (`2008-10-23T02:53:04Z`). Thời điểm không có offset bị từ chối thay vì đoán múi giờ: dữ liệu lưu theo UTC còn giờ trong ngày của model là giờ local ([`eda_findings.md`](eda_findings.md) mục 8), đoán sai thì lệch cả khung đêm.
 - **Toạ độ WGS84**, độ thập phân.
+- **Đọc kết quả lưu sẵn bằng `GET`, tính bằng `POST`.** `GET /v1/users/{userId}/prediction` chỉ nhận `userId` và không chạy model: đọc kết quả trên toàn bộ điểm của user mà server đã tính trước, kèm trường `precomputed` (tính lúc nào, bởi model và bản dữ liệu nào, hết hạn lúc nào). `POST /v1/users/{userId}/predictions` luôn chạy model. Hai đường dùng cùng schema kết quả, nên client xử lý response như nhau ([`precompute.md`](infra/lambda/precompute/precompute.md)).
 
 ## 4. Lỗi
 
@@ -49,8 +50,10 @@ Mọi lỗi có cùng một dạng, kể cả lỗi kiểm tham số của frame
 | `400` | `invalid_request`, `invalid_time_range` | Tham số sai kiểu, sai định dạng thời gian; `start` không trước `end` | Sửa request |
 | `401` / `403` | `unauthorized`, `forbidden` | Thiếu hoặc sai token; tài khoản không được phép | Đăng nhập lại / xin quyền |
 | `404` | `user_not_found`, `no_points` | User không có trong dữ liệu; không có điểm nào trong khoảng thời gian | Đổi user hoặc khoảng thời gian |
+| `404` | `not_precomputed`, `precomputed_stale` | `GET` kết quả lưu sẵn: chưa có kết quả; kết quả của model / bản dữ liệu không còn phục vụ hoặc đã hết hạn | Gọi `POST /v1/users/{userId}/predictions` |
 | `500` | `internal_error` | Lỗi không lường trước; chi tiết chỉ ghi vào log server | Báo lỗi |
 | `503` | `model_unavailable`, `data_unavailable` | Model chưa nạp xong; không đọc được nguồn dữ liệu | Thử lại sau |
+| `503` | `precomputed_unavailable` | `GET` kết quả lưu sẵn: không đọc được bảng kết quả | Gọi `POST /v1/users/{userId}/predictions` |
 
 Lỗi kiểm tham số của FastAPI mặc định là `422` với định dạng riêng; [`errors.py`](../src/geolife_api/app/errors.py) đổi thành `400 invalid_request` theo dạng chung. Exception không bắt trả `500` với message cố định, không lộ stack trace.
 

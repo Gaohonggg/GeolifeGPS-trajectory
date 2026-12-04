@@ -16,6 +16,7 @@ Nguồn: [`infra/`](../../../infra) (ba stack `bootstrap`, `foundation`, `app`) 
 | 13 | Makefile: các lệnh AWS |
 | 14 | `app`: cảnh báo và dashboard (SNS, alarm, dashboard) |
 | 15 | `app`: job drift (function, lịch chạy, alarm, baseline) |
+| 16 | `app`: kết quả lưu sẵn (bảng, hàng đợi tính sẵn, dispatcher, reader) |
 
 ## 1. Stack, state, cấu hình chung
 
@@ -153,6 +154,7 @@ Hai loại quyền, trả lời hai câu hỏi khác nhau ([`knowledges.md`](kno
 | `s3:ListBucket` | Bucket artifacts, điều kiện `s3:prefix` ∈ {`data/serving/*`, `models/geolife_home_office/*`} | Để S3 trả `404` (không phải `403`) cho user không tồn tại ([`knowledges.md`](knowledges.md) mục 3); MLflow liệt kê thư mục model khi tải |
 | `dynamodb:PutItem`, `GetItem`, `UpdateItem` | Bảng `geolife-jobs` | Tạo job, đọc job; `UpdateItem` để đánh dấu `failed` khi không gửi được message |
 | `sqs:SendMessage` | Hàng đợi `geolife-jobs` | Gửi `{"job_id"}` |
+| `dynamodb:PutItem` | Bảng `geolife-predictions` | Ghi kết quả của request sync không có `start` / `end` |
 | `logs:CreateLogStream`, `logs:PutLogEvents` | Log group của function | Ghi log |
 
 Role không ghi được vào bucket: function không sửa được model hay dữ liệu. Hai statement S3 dùng chung với role của worker (`local.read_artifacts`).
@@ -163,8 +165,9 @@ Role không ghi được vào bucket: function không sửa được model hay d
 | --- | --- | --- |
 | `s3:GetObject`, `s3:ListBucket` | Như role `geolife-api` | Đọc điểm và model |
 | `dynamodb:GetItem`, `dynamodb:UpdateItem` | Bảng `geolife-jobs` | Claim job, ghi kết quả; không tạo job |
-| `sqs:ReceiveMessage`, `DeleteMessage`, `GetQueueAttributes` | Hàng đợi `geolife-jobs` | Event source mapping dùng quyền của role này để đọc và xoá message |
-| `sqs:ChangeMessageVisibility` | Hàng đợi `geolife-jobs` | Worker đặt lại visibility để lần thử sau đến sau 30 / 60 giây |
+| `sqs:ReceiveMessage`, `DeleteMessage`, `GetQueueAttributes` | Hàng đợi `geolife-jobs`, `geolife-precompute` | Event source mapping dùng quyền của role này để đọc và xoá message |
+| `sqs:ChangeMessageVisibility` | Hàng đợi `geolife-jobs`, `geolife-precompute` | Worker đặt lại visibility để lần thử sau đến sau 30 / 60 giây |
+| `dynamodb:PutItem` | Bảng `geolife-predictions` | Ghi kết quả tính sẵn |
 | `logs:CreateLogStream`, `logs:PutLogEvents` | Log group của worker | Ghi log |
 
 **Resource-based policy của function** (ai được gọi function):
@@ -189,7 +192,7 @@ Function URL của alias `challenger` dùng `AWS_IAM`: không có statement cho 
 | Invoke mode | `BUFFERED` (trả response một lần) |
 | Gọi | `make aws-call-challenger P=<path> [M=GET]` |
 
-Hiện tại: `live` → version 10 (registry v1), chia 20% sang version 11 (registry v3); `challenger` → version 11.
+Hiện tại: `live` → version 22 (registry v1), chia 20% sang version 23 (registry v3); `challenger` → version 23.
 
 ## 7. `app`: HTTP API
 
@@ -199,7 +202,7 @@ Nguồn: [`infra/app/api.tf`](../../../infra/app/api.tf).
 | --- | --- |
 | API | `geolife-api`, `protocol_type = HTTP` |
 | Integration | `AWS_PROXY` tới `invoke_arn` của alias `live`; payload `2.0`; timeout 30 000 ms (tối đa của HTTP API) |
-| Route | Một route `$default`: mọi method, mọi path tới FastAPI, nên path lạ trả `404` đúng contract |
+| Route | `$default`: mọi method, mọi path tới FastAPI của function API, nên path lạ trả `404` đúng contract. `GET /v1/users/{userId}/prediction`: tới alias `live` của function reader (mục 16); API Gateway ưu tiên route cụ thể hơn `$default` |
 | Stage | `$default` (URL không có tiền tố stage), `auto_deploy = true` |
 | Throttling | `throttle_rate = 30` request/giây, `throttle_burst = 60`; vượt thì trả `429` mà không gọi Lambda |
 | URL | `https://<api-id>.execute-api.ap-southeast-1.amazonaws.com`; `make aws-url` in ra. Không ghi vào repo |
@@ -239,6 +242,9 @@ Nguồn: [`infra/app/async.tf`](../../../infra/app/async.tf); thiết kế ở [
 | `JOB_MAX_RECEIVES` | `job_max_receives` (3), số lần chạy; `maxReceiveCount` lớn hơn 1 |
 | `JOB_RETRY_DELAY_S` | `job_retry_delay_s` (30): lần thử thứ n sau lỗi tạm thời chờ n × 30 giây |
 | `JOB_STALE_S` | `worker_timeout + 30` (120): job `running` lâu hơn thì được claim lại |
+| `PREDICTIONS_TABLE`, `PREDICTIONS_TTL_DAYS`, `PRECOMPUTE_QUEUE_URL` | Nhánh tính sẵn: bảng kết quả, TTL của item (7 ngày), hàng đợi tính sẵn (để đặt lại visibility khi thử lại) |
+
+Function API có thêm `PREDICTIONS_TABLE`, `PREDICTIONS_TTL_DAYS`: request sync không có `start` / `end` ghi kết quả vào bảng. Thiếu `PREDICTIONS_TABLE` thì không ghi (vd. `make serve` ở local).
 
 ## 9. `app`: data source và local
 
@@ -271,6 +277,10 @@ Nguồn: [`infra/app/async.tf`](../../../infra/app/async.tf); thiết kế ở [
 | `job_max_receives` | 3 | | |
 | `job_retry_delay_s` | 30 | | |
 | `job_ttl_days` | 7 | | |
+| `predictions_ttl_days` | 7 | | |
+| `precompute_users`, `precompute_seed` | 100, 42 | | |
+| `precompute_max_concurrency` | 5 | | |
+| `reader_memory`, `reader_reserved_concurrency` | 256, 20 | | |
 | `alert_email` | `null` (không gửi email) | `terraform.tfvars` (không commit; mẫu ở `terraform.tfvars.example`) | Sửa tay |
 | `alarm_latency_p95_ms` | 10 000 | | |
 | `alarm_5xx_rate_pct` | 1 | | |
@@ -308,6 +318,10 @@ Terraform tự nạp mọi file `*.auto.tfvars(.json)` trong thư mục stack. `
 | `jobs_queue_url`, `jobs_dlq_url` | URL của hàng đợi và DLQ | `make aws-dlq` |
 | `jobs_mapping_uuid` | UUID của event source mapping | `make aws-pause` / `aws-resume` |
 | `drift_function_name` | Tên function của job drift | `make aws-drift`, `drift.ipynb` |
+| `predictions_table`, `precompute_function_name`, `precompute_queue_url`, `precompute_dlq_url` | Bảng kết quả, dispatcher, hàng đợi tính sẵn và DLQ | `scripts/precompute.py` (`make aws-precompute`, `aws-precompute-status`), `precompute.ipynb` |
+| `precompute_mapping_uuid` | UUID của event source mapping tính sẵn | `make aws-pause` / `aws-resume` |
+| `reader_function_name`, `reader_reserved_concurrency` | | `make aws-resume` đọc `reader_reserved_concurrency` |
+| `serving_model_versions` | Model mà reader chấp nhận (mục 16) | `make aws-precompute-status` |
 
 ## 12. Ai gọi ai, bằng quyền gì
 
@@ -324,6 +338,12 @@ flowchart LR
   dev -->|"Terraform, aws CLI, publish<br/>(credential của user dev)"| aws["S3 · ECR · Lambda · API Gateway"]
   sched{{"EventBridge Scheduler"}} -->|"role geolife-drift-scheduler<br/>lambda:InvokeFunction"| drift["geolife-drift"]
   drift -->|"execution role geolife-drift<br/>FilterLogEvents (log của api, worker) · GetObject (baseline)"| logs & s3
+  apigw -->|"GET /v1/users/{userId}/prediction<br/>(resource-based policy apigw-invoke-reader)"| rd["geolife-reader:live"]
+  rd -->|"execution role geolife-reader<br/>GetItem"| preds[("DynamoDB geolife-predictions")]
+  fn & wk -->|"PutItem"| preds
+  dev -->|"lambda:InvokeFunction<br/>(make aws-precompute)"| disp["geolife-precompute-dispatch"]
+  disp -->|"execution role geolife-precompute-dispatch<br/>GetObject manifest · SendMessage"| pq[["SQS geolife-precompute"]]
+  pq -->|"event source mapping<br/>(quyền SQS của role geolife-worker)"| wk
 ```
 
 Không có access key nào trong image hay biến môi trường: function dùng credential tạm của execution role do Lambda cấp.
@@ -341,15 +361,17 @@ Không có access key nào trong image hay biến môi trường: function dùng
 | `make aws-promote [ARGS=--champion-only\|--auto-approve]` | Đọc `@champion` / `@challenger`, phát hành lên S3 nếu thiếu, chọn hoặc đóng Lambda version, ghi `models.auto.tfvars.json`, apply ([`deployment.md`](release/deployment.md)) |
 | `make aws-deploy` | `terraform apply` stack `app` theo tfvars hiện có |
 | `make aws-url` | In URL của HTTP API |
-| `make aws-smoke` | Gọi health, dự đoán, user không tồn tại, `start` sai định dạng, path lạ; kiểm mã trả về |
+| `make aws-smoke` | Gọi health, dự đoán, user không tồn tại, `start` sai định dạng, path lạ, job, kết quả lưu sẵn (user 83: 200, user lạ: 404); kiểm mã trả về |
 | `make aws-call-challenger P=<path> [M=GET]` | Gọi Function URL của alias `challenger`, ký SigV4 bằng `curl --aws-sigv4` và credential của profile |
 | `make aws-canary-check [N=100]` | `scripts/canary_check.py`: N request tuần tự qua HTTP API, thống kê và kiểm điều kiện chốt theo Lambda version |
 | `make aws-canary-check-async [N=40]` | `scripts/canary_check.py --async`: N job tuần tự, thống kê và kiểm điều kiện chốt theo registry version ghi trên job |
 | `make aws-job U=<user> [ARGS=...]` | `scripts/run_job.py`: gửi một job qua HTTP API, poll tới khi xong, in thời gian chờ / chạy, so với response sync |
 | `make aws-dlq` | Số message đang hiện / đang xử lý của hàng đợi job và DLQ |
+| `make aws-precompute [ARGS="--users N"]` | `scripts/precompute.py run`: gọi dispatcher, chờ tới khi mọi user của lần chạy có item (hoặc hàng đợi rỗng và không có item mới trong 30 giây), in thời gian và số item theo model version |
+| `make aws-precompute-status` | `scripts/precompute.py status`: số item của bảng theo nguồn ghi, model version, bản dữ liệu, lần chạy; message của hàng đợi tính sẵn và DLQ |
 | `make aws-load [ARGS=...]` | `measure_aws/load_test.py run`: chạy Locust cho từng tổ hợp sync / async × nhóm user × mức đồng thời, gửi dồn job nặng, đọc log Lambda; kết quả thô ở `measure_aws/results/` (không commit), biểu đồ ở `docs/infra/lambda/images/` |
-| `make aws-pause` | Reserved concurrency của hai function về 0 bằng `aws lambda put-function-concurrency` và tắt event source mapping (có hiệu lực ngay), ghi `paused = true` để lần apply sau không bật lại |
-| `make aws-resume` | Ngược lại: `paused = false`, reserved concurrency của API về `api_reserved_concurrency`, worker bỏ reserved concurrency, bật event source mapping |
+| `make aws-pause` | Reserved concurrency của function API, worker, reader về 0 bằng `aws lambda put-function-concurrency` và tắt hai event source mapping (có hiệu lực ngay), ghi `paused = true` để lần apply sau không bật lại |
+| `make aws-resume` | Ngược lại: `paused = false`, reserved concurrency của API về `api_reserved_concurrency`, của reader về `reader_reserved_concurrency`, worker bỏ reserved concurrency, bật hai event source mapping |
 | `make aws-dashboard` | In link dashboard `geolife` trên console CloudWatch |
 | `make aws-alarms` | Trạng thái các alarm `geolife-*` |
 | `make aws-drift-baseline V=<n> START=... END=...` | Dựng baseline drift của registry version n từ log dự đoán trong [START, END), ghi một lần lên `monitoring/baseline/model_v=<n>/` |
@@ -365,12 +387,12 @@ Nguồn: [`observability.tf`](../../../infra/app/observability.tf). Cách đọc
 | SNS `geolife-alerts` | Subscription email theo `alert_email` | Email phải bấm link xác nhận thì mới nhận được thông báo |
 | Alarm `geolife-api-latency-p95` | `AWS/ApiGateway` `Latency` p95 > `alarm_latency_p95_ms` (10 000 ms), 3 trong 5 chu kỳ 60 giây | |
 | Alarm `geolife-api-5xx-rate` | `100 × 5xx / Count` > `alarm_5xx_rate_pct` (1%), 2 trong 3 chu kỳ 60 giây; chỉ tính phút có từ 5 request | Metric math: alarm đọc 2 metric |
-| Alarm `geolife-{api,worker}-throttles` | `AWS/Lambda` `Throttles` > 0 trong 60 giây | |
-| Alarm `geolife-{api,worker}-errors` | `AWS/Lambda` `Errors` > 0 trong 60 giây | Lỗi theo contract (4xx, 503) không tính |
+| Alarm `geolife-{api,worker,reader}-throttles` | `AWS/Lambda` `Throttles` > 0 trong 60 giây | |
+| Alarm `geolife-{api,worker,reader,drift,dispatch}-errors` | `AWS/Lambda` `Errors` > 0 trong 60 giây | Lỗi theo contract (4xx, 503) không tính |
 | Alarm `geolife-jobs-oldest-age` | `ApproximateAgeOfOldestMessage` > `alarm_job_age_s` (600 giây), 2 chu kỳ 60 giây | |
-| Alarm `geolife-jobs-dlq` | DLQ `ApproximateNumberOfMessagesVisible` > 0 | |
+| Alarm `geolife-jobs-dlq`, `geolife-precompute-dlq` | DLQ `ApproximateNumberOfMessagesVisible` > 0 | |
 | Mọi alarm | `alarm_actions` và `ok_actions` là SNS; `treat_missing_data = notBreaching` | Không có request thì không có datapoint, coi là bình thường |
-| Dashboard `geolife` | 4 hàng: traffic và latency; lỗi, concurrency, hàng đợi; số điểm, abstain, confidence theo `ModelVersion`; drift và trạng thái alarm | Metric của app dùng `SEARCH` theo dimension nên model version mới tự hiện |
+| Dashboard `geolife` | 5 hàng: traffic và latency; lỗi, concurrency, hàng đợi; số điểm, abstain, confidence theo `ModelVersion`; drift và trạng thái alarm; kết quả lưu sẵn (số lần đọc theo `outcome`, `Duration` của reader, hàng đợi tính sẵn) | Metric của app dùng `SEARCH` theo dimension nên model version mới tự hiện |
 
 Metric của app (namespace `Geolife`) không có tài nguyên Terraform: function ghi dòng log theo Embedded Metric Format, CloudWatch tự tạo metric ([`src/geolife_api/monitoring/prediction_log.py`](../../../src/geolife_api/monitoring/prediction_log.py)).
 
@@ -387,3 +409,31 @@ Nguồn: [`drift.tf`](../../../infra/app/drift.tf). Cách tính và số đo: [`
 | Alarm `geolife-drift-psi` | `Geolife` `DriftPSI` (không dimension) Maximum > `drift_psi_threshold` (0,2), 1 chu kỳ `drift_rate_minutes`; `notBreaching`; gửi SNS khi ALARM và OK | |
 | Alarm `geolife-drift-errors` | `AWS/Lambda` `Errors` > 0 trong 60 giây | Cùng khối `errors` với api, worker |
 | Baseline | `s3://<bucket>/monitoring/baseline/model_v=<n>/baseline.json` | Không do Terraform tạo; `make aws-drift-baseline` ghi một lần |
+
+## 16. `app`: kết quả lưu sẵn
+
+Nguồn: [`precompute.tf`](../../../infra/app/precompute.tf); thiết kế ở [`precompute.md`](precompute/precompute.md).
+
+| Tài nguyên | Cấu hình | Vì sao |
+| --- | --- | --- |
+| DynamoDB `geolife-predictions` | `PAY_PER_REQUEST`, khoá `user_id` (N), TTL theo `expires_at` | Mỗi user một item; tính tiền theo lần đọc / ghi; item hết hạn tự xoá |
+| SQS `geolife-precompute` | Visibility timeout `6 × worker_timeout` = 540 giây; giữ message 4 ngày; `redrive_policy` sang DLQ với `maxReceiveCount = job_max_receives` (3) | Message tính sẵn không có trạng thái để đánh dấu, nên không có lần nhận dư như hàng đợi job |
+| SQS `geolife-precompute-dlq` | Giữ message 14 ngày | |
+| Event source mapping | Hàng đợi `geolife-precompute` → alias `live` của worker; `batch_size = 1`; `ReportBatchItemFailures`; `maximum_concurrency = precompute_max_concurrency` (5); `enabled = !paused` | Cùng canary với job; trần riêng để lần chạy không chiếm worker của job |
+| Function `geolife-precompute-dispatch` | Cùng image, handler `geolife_api.precompute.handlers.dispatch`; 256 MB, timeout 60 giây; không `publish`, không alias; log group 30 ngày | Không chứa model, mỗi lần gọi dùng cấu hình mới nhất |
+| Execution role `geolife-precompute-dispatch` | `s3:GetObject` trên `data/serving/*/manifest.json`; `sqs:SendMessage` trên hàng đợi tính sẵn; ghi log | Chỉ đọc manifest, không đọc điểm |
+| Function `geolife-reader` | Cùng image, handler `geolife_api.precompute.handlers.reader`; `reader_memory` (256 MB), timeout 5 giây; reserved concurrency `reader_reserved_concurrency` (20), 0 khi `paused`; `publish = true`; log group 30 ngày | Không nạp model; đổi biến môi trường thì Lambda đóng version mới |
+| Alias `live` của reader | Version vừa đóng của reader | API Gateway gọi alias, không gọi `$LATEST` |
+| Execution role `geolife-reader` | `dynamodb:GetItem` trên bảng kết quả; ghi log | Chỉ đọc |
+| Integration + route | `AWS_PROXY` tới alias `live` của reader, payload `2.0`, timeout 10 000 ms; route `GET /v1/users/{userId}/prediction` | |
+| Permission `apigw-invoke-reader` | `apigateway.amazonaws.com`, qualifier `live`, `source_arn = <execution_arn>/*` | |
+
+**Biến môi trường:**
+
+| Function | Biến | Giá trị |
+| --- | --- | --- |
+| Dispatcher | `POINTS_URI` | Như function API: manifest của bản dữ liệu này là nguồn của nhóm user |
+| Dispatcher | `PRECOMPUTE_QUEUE_URL`, `PRECOMPUTE_USERS`, `PRECOMPUTE_SEED` | Hàng đợi tính sẵn; `precompute_users` (100); `precompute_seed` (42) |
+| Reader | `PREDICTIONS_TABLE` | `geolife-predictions` |
+| Reader | `SERVING_MODEL_VERSIONS` | `local.serving_model_versions`: `live.model_version`, thêm `challenger.model_version` khi alias `live` của function API hoặc worker đang chia traffic; hiện là `1,3` |
+| Reader | `DATA_VERSION` | `v_<data_version>` (hiện `v_2`) |

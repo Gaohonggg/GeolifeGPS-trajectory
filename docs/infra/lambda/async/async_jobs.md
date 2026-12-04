@@ -170,7 +170,7 @@ Worker báo message cần giao lại bằng `{"batchItemFailures": [{"itemIdenti
 ```bash
 make aws-job U=83                                  # gửi, poll, in các mốc thời gian, so với response sync
 make aws-smoke                                     # có thêm POST /prediction-jobs (202) và GET job lạ (404)
-API_URL=$(make -s aws-url) uv run pytest -m integration   # contract của 4 endpoint, job khớp sync
+API_URL=$(make -s aws-url) uv run pytest -m integration   # contract của mọi endpoint, job khớp sync
 make aws-dlq                                       # số message trong hàng đợi và DLQ
 make aws-canary-check-async N=40                   # job chia theo canary_weight giữa hai model
 ```
