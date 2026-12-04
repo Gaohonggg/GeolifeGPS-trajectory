@@ -26,6 +26,7 @@ os.environ.setdefault("AWS_PROFILE", "geolife-dev")
 os.environ.setdefault("AWS_REGION", "ap-southeast-1")
 
 LOG_GROUPS = {"api": "/aws/lambda/geolife-api", "worker": "/aws/lambda/geolife-worker",
+              "reader": "/aws/lambda/geolife-reader", "dispatch": "/aws/lambda/geolife-precompute-dispatch",
               "access": "/aws/apigateway/geolife-api"}
 
 
@@ -67,6 +68,21 @@ def predict(url: str, user: int, start: str | None = None, end: str | None = Non
                 "cold": False, "apigwRequestId": None}
     return {"user": user, "status": r.status_code, "t": t, "clientMs": round((time.perf_counter() - t0) * 1000),
             "cold": r.headers.get("x-cold-start") == "1", "apigwRequestId": r.headers.get("apigw-requestid")}
+
+
+def stored(url: str, user: int, timeout: float = 15) -> dict:
+    """Một lần đọc kết quả lưu sẵn (`GET /v1/users/{id}/prediction`); trả status, thời gian phía client, mã lỗi
+    (`error.code` khi không có kết quả) và nguồn ghi của item (`precomputed.source` khi có)."""
+    t = now_ms()
+    t0 = time.perf_counter()
+    r = httpx.get(f"{url}/v1/users/{user}/prediction", timeout=timeout)
+    ms = round((time.perf_counter() - t0) * 1000)
+    body = r.json()
+    meta = body.get("precomputed", {}) if r.status_code == 200 else {}
+    return {"user": user, "status": r.status_code, "t": t, "clientMs": ms,
+            "code": None if r.status_code == 200 else body.get("error", {}).get("code"),
+            "source": meta.get("source"), "modelVersion": meta.get("model_version"),
+            "apigwRequestId": r.headers.get("apigw-requestid")}
 
 
 def invoke_predict(function: str, qualifier: str, user: int, start: str | None = None,
