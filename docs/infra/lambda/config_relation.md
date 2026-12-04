@@ -225,15 +225,16 @@ Nguồn: [`infra/app/async.tf`](../../../infra/app/async.tf); thiết kế ở [
 | DynamoDB `geolife-jobs` | `PAY_PER_REQUEST`, khoá `job_id` (S), TTL theo `expires_at` | Tính tiền theo lần đọc / ghi; job tự xoá sau 7 ngày |
 | SQS `geolife-jobs` | Visibility timeout `6 × worker_timeout` = 540 giây; giữ message 4 ngày; `redrive_policy` sang DLQ với `maxReceiveCount = job_max_receives + 1` (4) | Message không hiện lại trong lúc worker còn chạy; lần nhận thứ 4 ghi `worker_crashed` nếu chưa lần chạy nào xong, quá 4 lần nhận thì để riêng ra |
 | SQS `geolife-jobs-dlq` | Giữ message 14 ngày | Có thời gian xem lại message lỗi |
-| Function `geolife-worker` | Cùng image với API, `command = ["geolife_api.lambda_handlers.worker"]`; `worker_memory = 2048`, `worker_timeout = 90`; reserved concurrency `-1` (không đặt trước), 0 khi `paused = true`; không `publish`, không alias | Worker luôn chạy model của `@champion`, không đi qua canary |
+| Function `geolife-worker` | Cùng image với API, `command = ["geolife_api.lambda_handlers.worker"]`; `worker_memory = 2048`, `worker_timeout = 90`; reserved concurrency `-1` (không đặt trước), 0 khi `paused = true`; `publish = true` | Mỗi Lambda version chứa một model, như function API |
+| Alias `live` của worker | `live.worker_version`; khi `challenger.worker_version` khác và `canary_weight > 0`: `routing_config` chia `canary_weight` % sang version đó | Job đi qua canary cùng tỉ lệ với request |
 | Log group `/aws/lambda/geolife-worker` | Retention `api_log_retention_days`, log JSON | |
-| Event source mapping | Hàng đợi `geolife-jobs` → worker; `batch_size = 1`; `function_response_types = ["ReportBatchItemFailures"]`; `maximum_concurrency = worker_max_concurrency` (10); `enabled = !paused` | Mỗi lần gọi một job; worker báo message nào cần giao lại; trần số job chạy cùng lúc |
+| Event source mapping | Hàng đợi `geolife-jobs` → alias `live` của worker; `batch_size = 1`; `function_response_types = ["ReportBatchItemFailures"]`; `maximum_concurrency = worker_max_concurrency` (10); `enabled = !paused` | Mỗi lần gọi một job; worker báo message nào cần giao lại; trần số job chạy cùng lúc |
 
 **Biến môi trường của worker:**
 
 | Biến | Giá trị |
 | --- | --- |
-| `MODEL_URI` | `s3://<bucket>/models/geolife_home_office/v=<live.model_version>/model`: đổi theo `@champion` mỗi lần `make aws-promote` |
+| `MODEL_URI` | `s3://<bucket>/models/geolife_home_office/v=<latest_model_version>/model`, như function API: mỗi Lambda version giữ model của lúc đóng |
 | `POINTS_URI`, `JOBS_TABLE`, `JOBS_QUEUE_URL` | Như function API |
 | `JOB_MAX_RECEIVES` | `job_max_receives` (3), số lần chạy; `maxReceiveCount` lớn hơn 1 |
 | `JOB_RETRY_DELAY_S` | `job_retry_delay_s` (30): lần thử thứ n sau lỗi tạm thời chờ n × 30 giây |
@@ -254,8 +255,8 @@ Nguồn: [`infra/app/async.tf`](../../../infra/app/async.tf); thiết kế ở [
 | Biến | Mặc định | Đặt ở | Ai sửa |
 | --- | --- | --- | --- |
 | `latest_model_version` | Bắt buộc | `models.auto.tfvars.json` | `make aws-promote` |
-| `live` = `{lambda_version, model_version}` | Bắt buộc | `models.auto.tfvars.json` | `make aws-promote` |
-| `challenger` = `{lambda_version, model_version}` | `null` | `models.auto.tfvars.json` | `make aws-promote` |
+| `live` = `{lambda_version, worker_version, model_version}` | Bắt buộc | `models.auto.tfvars.json` | `make aws-promote` |
+| `challenger` = `{lambda_version, worker_version, model_version}` | `null` | `models.auto.tfvars.json` | `make aws-promote` |
 | `canary_weight` | 20; phải trong `[0, 100)` | `canary.auto.tfvars` | Sửa tay rồi `make aws-deploy` |
 | `paused` | `false` | `pause.auto.tfvars` (không commit) | `make aws-pause` / `aws-resume` |
 | `model_name` | `geolife_home_office` | | |
@@ -284,12 +285,12 @@ Terraform tự nạp mọi file `*.auto.tfvars(.json)` trong thư mục stack. `
 ```json
 {
   "latest_model_version": 1,
-  "live": { "lambda_version": 9, "model_version": 1 },
-  "challenger": { "lambda_version": 8, "model_version": 3 }
+  "live": { "lambda_version": 9, "worker_version": 2, "model_version": 1 },
+  "challenger": { "lambda_version": 8, "worker_version": 3, "model_version": 3 }
 }
 ```
 
-`latest_model_version` là model của `$LATEST`, tức model mà Lambda version đóng tiếp theo sẽ chứa; nó không quyết định traffic. Traffic chỉ đi theo `live` và `challenger`.
+`lambda_version` là Lambda version của function API, `worker_version` của function worker. `latest_model_version` là model của `$LATEST` ở cả hai function, tức model mà Lambda version đóng tiếp theo sẽ chứa; nó không quyết định traffic. Traffic chỉ đi theo `live` và `challenger`.
 
 `canary_weight = 100` bị từ chối: chuyển hết traffic sang version mới là chốt canary, làm bằng cách đổi alias trên registry rồi `make aws-promote` ([`deploy_strategies.md`](release/deploy_strategies.md)).
 
@@ -299,9 +300,9 @@ Terraform tự nạp mọi file `*.auto.tfvars(.json)` trong thư mục stack. `
 | --- | --- | --- |
 | `url` | URL của HTTP API, bỏ `/` cuối | `make aws-url`, `aws-smoke`, `canary_check.py` |
 | `challenger_url` | Function URL của alias `challenger`, bỏ `/` cuối | `make aws-call-challenger` |
-| `live` | `lambda_version`, `model_version`, `canary_weight` đang áp dụng (0 khi không chia) | `canary_check.py` |
-| `challenger` | `lambda_version`, `model_version` | `canary_check.py` |
-| `published_version` | Version vừa đóng từ `$LATEST` | `promote.py` |
+| `live` | `lambda_version`, `worker_version`, `model_version`, `canary_weight` đang áp dụng (0 khi không chia) | `canary_check.py` |
+| `challenger` | `lambda_version`, `worker_version`, `model_version` | `canary_check.py` |
+| `published_versions` | `{api, worker}`: version vừa đóng từ `$LATEST` của mỗi function | `promote.py` |
 | `image`, `function_name`, `api_reserved_concurrency` | | `make aws-resume` đọc `api_reserved_concurrency` |
 | `worker_function_name`, `jobs_table` | | |
 | `jobs_queue_url`, `jobs_dlq_url` | URL của hàng đợi và DLQ | `make aws-dlq` |
@@ -343,6 +344,7 @@ Không có access key nào trong image hay biến môi trường: function dùng
 | `make aws-smoke` | Gọi health, dự đoán, user không tồn tại, `start` sai định dạng, path lạ; kiểm mã trả về |
 | `make aws-call-challenger P=<path> [M=GET]` | Gọi Function URL của alias `challenger`, ký SigV4 bằng `curl --aws-sigv4` và credential của profile |
 | `make aws-canary-check [N=100]` | `scripts/canary_check.py`: N request tuần tự qua HTTP API, thống kê và kiểm điều kiện chốt theo Lambda version |
+| `make aws-canary-check-async [N=40]` | `scripts/canary_check.py --async`: N job tuần tự, thống kê và kiểm điều kiện chốt theo registry version ghi trên job |
 | `make aws-job U=<user> [ARGS=...]` | `scripts/run_job.py`: gửi một job qua HTTP API, poll tới khi xong, in thời gian chờ / chạy, so với response sync |
 | `make aws-dlq` | Số message đang hiện / đang xử lý của hàng đợi job và DLQ |
 | `make aws-load [ARGS=...]` | `measure_aws/load_test.py run`: chạy Locust cho từng tổ hợp sync / async × nhóm user × mức đồng thời, gửi dồn job nặng, đọc log Lambda; kết quả thô ở `measure_aws/results/` (không commit), biểu đồ ở `docs/infra/lambda/images/` |

@@ -12,7 +12,7 @@ sequenceDiagram
   participant A as Lambda geolife-api (alias live)
   participant D as DynamoDB geolife-jobs
   participant Q as SQS geolife-jobs
-  participant W as Lambda geolife-worker
+  participant W as Lambda geolife-worker (alias live)
   participant S as S3 (điểm, model)
 
   C->>G: POST /v1/users/83/prediction-jobs
@@ -22,7 +22,7 @@ sequenceDiagram
   A->>Q: SendMessage {"job_id"}
   A-->>C: 202, job_id, Location: /v1/jobs/<id>
   Q->>W: event source mapping (long polling) gọi worker, batch 1
-  W->>D: UpdateItem có điều kiện: queued → running, stage = waiting_model
+  W->>D: UpdateItem có điều kiện: queued → running, stage = waiting_model, model_version
   W->>W: chờ model (lâu khi environment mới khởi động)
   W->>D: stage = reading_points
   W->>S: đọc điểm của user
@@ -40,7 +40,7 @@ sequenceDiagram
 
 - **API kiểm trước khi nhận job:** tham số thời gian sai (`400`) và user không tồn tại (`404`) trả ngay, không tạo job và không có message. `no_points` chỉ biết khi đã đọc điểm, nên job đó kết thúc ở `failed`.
 - **API không cần model để nhận job:** trong lúc model của environment còn đang nạp, endpoint sync trả `503 model_unavailable` nhưng endpoint job vẫn trả `202`.
-- **Worker chạy model của `@champion`:** `MODEL_URI` của worker theo `live.model_version` trong `models.auto.tfvars.json`. Worker không có alias, nên khi đang canary, job không đi vào version của `@challenger`; trường `result.model` cho biết model đã chạy.
+- **Model của job chọn lúc worker nhận job:** event source mapping gọi alias `live` của worker, alias chia `canary_weight` % số job sang hộp của `@challenger`. Job còn trong hàng đợi lúc promote chạy bằng model mới; `model_version` của job là registry version của lần chạy gần nhất. Thiết kế canary ở [`deploy_strategies.md`](../release/deploy_strategies.md) mục 3.
 - **Cùng kết quả với sync:** worker gọi `service.predict_user`, đúng hàm mà endpoint sync gọi, trên cùng nguồn điểm. Kết quả lưu dạng chuỗi JSON nên số thực giữ nguyên (kiểu Number của DynamoDB đọc ra `Decimal`).
 
 ## 2. Chọn thành phần
@@ -161,7 +161,9 @@ Worker báo message cần giao lại bằng `{"batchItemFailures": [{"itemIdenti
 | `test_worker_stopped_on_every_attempt_marks_job_crashed` | Worker bị dừng ở cả 3 lần sau khi ghi `predicting`: lần nhận thứ 4 ghi `worker_crashed @ predicting`, model không chạy, message vào DLQ |
 | `test_crashed_mark_does_not_touch_a_running_attempt` | Lần chạy còn trong hạn thì không bị đánh dấu `worker_crashed` |
 | `test_attempt_that_lost_its_claim_stops_before_model` | Lần chạy bị lần sau claim lại thì dừng ở bước kế tiếp, không chạy model |
-| `test_lambda_worker_handler` | Handler `worker` dựng từ biến môi trường như trên Lambda |
+| `test_lambda_worker_handler` | Handler `worker` dựng từ biến môi trường như trên Lambda; `model_version` lấy từ `MODEL_URI` |
+| `test_job_records_model_version_of_worker` | Job ghi registry version của worker khi claim; chưa chạy thì không có `model_version` |
+| `test_retry_runs_model_of_worker_that_receives_it` | Lần thử lại do worker của model khác nhận (alias đổi giữa hai lần): job chạy model đó, `model_version` theo lần cuối |
 
 **Trên AWS:**
 
@@ -170,6 +172,7 @@ make aws-job U=83                                  # gửi, poll, in các mốc 
 make aws-smoke                                     # có thêm POST /prediction-jobs (202) và GET job lạ (404)
 API_URL=$(make -s aws-url) uv run pytest -m integration   # contract của 4 endpoint, job khớp sync
 make aws-dlq                                       # số message trong hàng đợi và DLQ
+make aws-canary-check-async N=40                   # job chia theo canary_weight giữa hai model
 ```
 
 Kiểm message trùng và DLQ: gửi thẳng vào hàng đợi bằng `aws sqs send-message` (cần `sqs:SendMessage`, profile admin có quyền này) một message mang `job_id` của job đã `succeeded`, một message không phải JSON và một message mang `job_id` không có trong bảng, rồi đọc log của worker và `make aws-dlq`.

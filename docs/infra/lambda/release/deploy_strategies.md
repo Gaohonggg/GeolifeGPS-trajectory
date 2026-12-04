@@ -1,6 +1,6 @@
 # Deploy strategy: canary trên Lambda alias
 
-Khi có model mới, câu hỏi là đưa nó ra traffic thật thế nào để lỗi (nếu có) chạm ít user nhất và quay lại được nhanh nhất. Trang này so ba chiến lược, giải thích cách hiện thực canary trên Lambda alias, runbook của một lần phát hành, và kết quả lần canary registry v1 → v3. Cơ chế đóng hộp và `make aws-promote` ở [`deployment.md`](deployment.md).
+Khi có model mới, câu hỏi là đưa nó ra traffic thật thế nào để lỗi (nếu có) chạm ít user nhất và quay lại được nhanh nhất. Trang này so ba chiến lược, giải thích cách hiện thực canary trên Lambda alias cho cả endpoint sync và job bất đồng bộ, runbook của một lần phát hành, và kết quả lần canary registry v1 → v3. Cơ chế đóng hộp và `make aws-promote` ở [`deployment.md`](deployment.md).
 
 ## 1. Ba chiến lược
 
@@ -34,18 +34,30 @@ Trên Lambda, cả ba đều dựa trên Lambda version bất biến:
 
 ```mermaid
 flowchart LR
-  client(["Client"]) --> apigw{{"HTTP API"}} --> live["alias live"]
+  client(["Client"]) --> apigw{{"HTTP API"}} --> live["alias live<br/>geolife-api"]
   live -->|"100 − canary_weight %"| A["hộp của @champion"]
   live -->|"canary_weight %"| B["hộp của @challenger"]
   dev(["Máy dev, SigV4"]) --> url["Function URL"] --> chal["alias challenger"] --> B
+  apigw -.->|"POST …/prediction-jobs"| sqs[("SQS geolife-jobs")]
+  sqs --> esm["event source mapping"] --> wlive["alias live<br/>geolife-worker"]
+  wlive -->|"100 − canary_weight %"| WA["hộp worker của @champion"]
+  wlive -->|"canary_weight %"| WB["hộp worker của @challenger"]
 ```
 
 | Thành phần | Vai trò |
 | --- | --- |
-| Nhãn `live` | API Gateway gọi nhãn này. Không có `@challenger`: 100% vào hộp của `@champion`. Có: chia `canary_weight` % sang hộp của `@challenger` |
+| Nhãn `live` của `geolife-api` | API Gateway gọi nhãn này. Không có `@challenger`: 100% vào hộp của `@champion`. Có: chia `canary_weight` % sang hộp của `@challenger` |
+| Nhãn `live` của `geolife-worker` | Event source mapping gọi nhãn này, mỗi lần một job. Chia theo cùng `canary_weight` |
 | Nhãn `challenger` + Function URL `AWS_IAM` | Gọi thẳng hộp của `@challenger`, không qua chia ngẫu nhiên; chỉ credential trong tài khoản ký được. Không có `@challenger` thì trùng hộp của `live` |
-| `canary_weight` trong `infra/app/canary.auto.tfvars` | Sửa tay; promote không đổi nó. Đổi xong chạy `make aws-deploy` |
+| `canary_weight` trong `infra/app/canary.auto.tfvars` | Một tỉ lệ cho cả hai function. Sửa tay; promote không đổi nó. Đổi xong chạy `make aws-deploy` |
 | Registry | Nguồn sự thật của vai trò: `@champion`, `@challenger`. Promote chỉ đưa vai trò đó ra AWS |
+
+### Job bất đồng bộ
+
+- **Model chọn lúc worker nhận job, không lúc gửi.** Mỗi lần event source mapping giao message là một lần gọi alias `live` của worker, nên job nằm trong hàng đợi lúc promote sẽ chạy bằng `@champion` / `@challenger` mới. Job đang chạy lúc promote chạy xong trong hộp cũ. Job ghi `model_version` (registry version của lần chạy gần nhất) khi worker claim.
+- **Vì sao không ghi model vào job lúc gửi.** Cắt canary hay rollback có hiệu lực ngay với cả job đang chờ; worker không phải giữ model của version đã gỡ khỏi nhãn.
+- **Vì sao mỗi model một hộp worker, thay vì một worker nạp hai model.** Mỗi model version mang theo code thuật toán (`code_paths` của MLflow) dưới cùng tên package `geolife`. Hai version trong một tiến trình Python dùng chung module đã import trước, nên model nạp sau có thể chạy code của model kia. Mỗi hộp nạp một model cũng giữ RAM và cold start của worker như khi không canary.
+- **Lần thử lại là lần gọi mới.** Job lỗi tạm thời ở hộp này có thể được thử lại ở hộp kia; `model_version` là của lần chạy cuối.
 
 Code mới (image mới, cùng model) không đi qua canary: promote đóng lại cả hai hộp với image mới và giữ nguyên tỉ lệ ([`deployment.md`](deployment.md) mục 4).
 
@@ -57,7 +69,7 @@ Ví dụ: registry v1 đang là `@champion`, muốn đưa v3 ra.
 | --- | --- | --- | --- |
 | 0. Gọi thử (tuỳ chọn) | v1 `@champion`, v3 `@challenger` | 100% hộp v1 (khi `canary_weight = 0`) | Đặt `canary_weight = 0` trước, `make aws-promote`, rồi `make aws-call-challenger P=/v1/users/5/predictions` |
 | 1. Bắt đầu canary | v1 `@champion`, v3 `@challenger` | 80% hộp v1, 20% hộp v3 | Gắn `@challenger` = v3, `make aws-promote` (hoặc đặt lại `canary_weight = 20`, `make aws-deploy` nếu đã làm bước 0) |
-| 2. Quan sát | như trên | như trên | `make aws-canary-check`; metric của alias `live` theo `ExecutedVersion` |
+| 2. Quan sát | như trên | như trên | `make aws-canary-check`, `make aws-canary-check-async`; metric của alias `live` theo `ExecutedVersion` |
 | 3a. Chốt | v3 `@champion`, bỏ `@challenger` | 100% hộp v3 | Đổi alias trên registry, `make aws-promote` |
 | 3b. Huỷ | v1 `@champion`, bỏ `@challenger` | 100% hộp v1 | Xoá `@challenger`, `make aws-promote` |
 
@@ -124,6 +136,13 @@ make aws-canary-check N=100
 
 Trường `model` trong response là thuật toán và version của nó (`stay_point v1`, `dbscan v1`), không phải số version trên registry; script lấy registry version từ output của Terraform.
 
+**Job bất đồng bộ:** `make aws-canary-check-async N=40` gửi tuần tự N job, chờ từng job xong rồi gửi job sau, nên mỗi hộp worker chỉ cần một environment. Registry version đọc thẳng từ job (`model_version`), không cần ghép log. Điều kiện chốt như mục 4, với hai khác biệt:
+
+| Điều kiện | Với job |
+| --- | --- |
+| Lỗi phía server | Job `failed` với `model_unavailable`, `data_unavailable`, `internal_error`, `worker_crashed`, hoặc gửi job không được. Lỗi của input (`no_points`…) không tính |
+| Latency | Thời gian worker chạy job (`finished_at − started_at`), bỏ job đầu tiên của mỗi version (environment mới) |
+
 ## 7. Kết quả: canary registry v1 → v3
 
 Đo ngày 2026-11-26. Hộp 6 (`stay_point` v1, registry v1) mang `live`; hộp 7 (`dbscan` v1, registry v3) mang `challenger`, cùng image `8a31e3ba7ab2`, 2 048 MB. `canary_weight = 20`. Sau lần đo, image đổi sang `c0f79ff285f0` nên hai nhãn chuyển sang hộp 9 (v1) và 8 (v3), cùng model và cùng tỉ lệ ([`deployment.md`](deployment.md) mục 2).
@@ -162,4 +181,5 @@ Trong lúc canary, `Duration` p50 của hai hộp gần nhau (khoảng 220 và 2
 - Alias chia ngẫu nhiên theo từng lần gọi. Trong lúc canary, cùng một user có thể nhận kết quả của hai model ở hai lần gọi; trường `model` trong response cho biết kết quả đến từ đâu.
 - Với ít request, tỉ lệ thực tế có thể lệch khỏi `canary_weight`; điều kiện về tỉ lệ đã tính sai số theo N.
 - Alias chỉ chia giữa hai Lambda version: một lúc chỉ thử được một model mới.
+- Job thử lại sau lỗi tạm thời có thể chạy ở version khác lần đầu.
 - Chuyển nấc, chốt và huỷ đều bằng tay; không có rollback tự động theo alarm.

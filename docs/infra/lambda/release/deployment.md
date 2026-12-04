@@ -17,9 +17,9 @@ Image không chứa package `geolife`: code thuật toán đi kèm model, nên m
 
 Cách hình dung dùng trong mọi trang về deploy:
 
-- Function `geolife-api` là một **kệ**.
+- Mỗi function chạy model là một **kệ**: `geolife-api` (endpoint) và `geolife-worker` (job bất đồng bộ).
 - Mỗi **Lambda version** là một **hộp** đã đóng kín trên kệ: chứa một image và một registry version (`MODEL_URI`), cùng RAM, timeout và các cấu hình khác lúc đóng. Hộp đánh số 1, 2, 3… theo thứ tự đóng; không sửa được và không bị xoá.
-- **Alias** là **nhãn** dán lên hộp. `live` là nhãn mà API Gateway gọi; `challenger` là nhãn của model đang thử.
+- **Alias** là **nhãn** dán lên hộp. `live` là nhãn được gọi: API Gateway gọi `live` của kệ API, event source mapping của hàng đợi job gọi `live` của kệ worker. `challenger` là nhãn của model đang thử, chỉ có ở kệ API (để gọi thẳng qua Function URL).
 - `$LATEST` là **bàn đóng gói**: cấu hình làm việc mà Terraform sửa. Mỗi lần cấu hình này đổi (image, `MODEL_URI`, RAM…), Lambda đóng một hộp mới (`publish = true`). Không nhãn nào dán lên `$LATEST`.
 
 ```mermaid
@@ -36,6 +36,8 @@ flowchart LR
 ```
 
 Vì hộp bất biến, rollback là dán nhãn lên hộp cũ: không build, không push, đổi có hiệu lực trong vài giây. Mỗi hộp có execution environment riêng, nên dán nhãn lên hộp khác thì request đầu tiên tới hộp đó có cold start ([`knowledges.md`](../knowledges.md) mục 18).
+
+Hai kệ dùng chung `latest_model_version` cho `MODEL_URI` của `$LATEST`, nên cấu hình model của hai kệ đổi cùng lúc và mỗi lần đóng hộp xảy ra ở cả hai kệ. Bảng dưới là kệ `geolife-api`.
 
 **Các hộp hiện có:**
 
@@ -108,7 +110,9 @@ sequenceDiagram
 3. `terraform apply` để `$LATEST` khớp code Terraform hiện tại (image mới nhất trong ECR, RAM, timeout…). Cấu hình đổi thì Lambda đóng một hộp.
 4. **Nhãn `live` theo `@champion`.** Tìm hộp có cùng cấu hình với `$LATEST` (so mọi thứ trừ `MODEL_URI`) và chứa model của `@champion`, theo thứ tự: hộp đang mang `live` → hộp đang mang `challenger` → hộp mới nhất còn lại. Không có thì đóng hộp mới: đặt `latest_model_version` trong tfvars rồi apply.
 5. **Nhãn `challenger`.** Không có `@challenger`: dán lên hộp của `live`, `live` nhận 100%. Có: tìm hoặc đóng hộp như bước 4; `live` chia `canary_weight` % sang hộp này.
-6. Ghi hai nhãn vào `models.auto.tfvars.json`, apply: Terraform gọi `UpdateAlias` cho `live` (`FunctionVersion`, `AdditionalVersionWeights`) và `challenger`. Alias đổi trong vài giây; request đầu tới hộp mới có cold start.
+6. Ghi nhãn của hai kệ vào `models.auto.tfvars.json` (`lambda_version` cho kệ API, `worker_version` cho kệ worker), apply: Terraform gọi `UpdateAlias` cho `live` của hai kệ (`FunctionVersion`, `AdditionalVersionWeights`) và `challenger` của kệ API. Alias đổi trong vài giây; request hoặc job đầu tới hộp mới có cold start.
+
+Bước 4–5 chạy cho kệ API rồi kệ worker. Hộp kệ API vừa đóng ở bước 4–5 cũng có ở kệ worker, nên kệ worker thường dùng lại hộp đó mà không phải apply thêm.
 
 **Vì sao so cả cấu hình, không chỉ image và model.** Đổi RAM hay timeout cũng phải tới được traffic thật. Nếu chỉ so image và model, promote sẽ dùng lại hộp cũ với RAM cũ.
 
@@ -123,7 +127,7 @@ Một lần promote có thể đóng hai hộp, khi cả `@champion` và `@chall
 | Đưa code mới ra traffic | Commit → `make aws-push` → `make aws-promote` | Hộp mới cho mỗi nhãn với image mới, cùng model; tỉ lệ canary giữ nguyên. Code mới không đi qua canary |
 | Đưa model mới ra traffic | Gắn alias trên registry → `make aws-promote` | Xem bảng trường hợp ở [`deploy_strategies.md`](deploy_strategies.md) mục 5 |
 | Đổi RAM, timeout, biến môi trường | Sửa `variables.tf` → `make aws-promote` | `$LATEST` đổi nên Lambda đóng hộp mới; promote dán nhãn lên hộp có cấu hình mới. `make aws-deploy` một mình chỉ đóng hộp, nhãn vẫn ở hộp cũ |
-| Đổi tỉ lệ canary | Sửa `canary.auto.tfvars` → `make aws-deploy` | Trọng số của `live` đổi ngay, không đóng hộp |
+| Đổi tỉ lệ canary | Sửa `canary.auto.tfvars` → `make aws-deploy` | Trọng số của `live` ở cả hai kệ đổi ngay, không đóng hộp |
 | Đổi reserved concurrency, throttling, retention | Sửa biến → `make aws-deploy` | Không phải cấu hình của hộp, không đóng hộp |
 | Rollback model | Chuyển `@champion` về version cũ trên registry → `make aws-promote` | Dán `live` lên hộp cũ cùng image hiện tại; không có thì đóng hộp mới |
 | Rollback code | Không có lệnh riêng: revert commit → `make aws-push` → `make aws-promote` | Hộp mới với image của code cũ |
@@ -153,9 +157,9 @@ Không stack nào phải huỷ sau mỗi phiên: khi không có request, functio
 | --- | --- | --- |
 | Endpoint trả đúng mã | `make aws-smoke` | `200` health, `200` dự đoán, `404` user không tồn tại, `400` `start` sai, `404` path lạ |
 | Contract và kết quả end-to-end | `API_URL=$(make -s aws-url) uv run pytest -m integration` | Schemathesis qua; kết quả khớp `results/` |
-| Nhãn đang dán đúng hộp | `aws lambda get-alias --function-name geolife-api --name live` | `FunctionVersion` và `RoutingConfig` khớp `models.auto.tfvars.json`, `canary_weight` |
+| Nhãn đang dán đúng hộp | `aws lambda get-alias --function-name geolife-api --name live`, tương tự với `geolife-worker` | `FunctionVersion` và `RoutingConfig` khớp `models.auto.tfvars.json` (`lambda_version`, `worker_version`), `canary_weight` |
 | Version mới chạy được trước khi nhận traffic | `make aws-call-challenger P=/v1/health M=GET` | `200`; `x-cold-start: 1` ở lần gọi đầu |
-| Tỉ lệ chia, lỗi, latency theo hộp | `make aws-canary-check` | [`deploy_strategies.md`](deploy_strategies.md) mục 6 |
+| Tỉ lệ chia, lỗi, latency theo hộp | `make aws-canary-check`, `make aws-canary-check-async` | [`deploy_strategies.md`](deploy_strategies.md) mục 6 |
 
 ## 7. Lưu ở đâu trên AWS
 
@@ -166,7 +170,7 @@ Không stack nào phải huỷ sau mỗi phiên: khi không có request, functio
 | Code | ECR `geolife-api:<git-sha>` | Tag không ghi đè; giữ 5 image có tag gần nhất; function ghim theo digest |
 | `$LATEST` | Cấu hình của function `geolife-api` trong dịch vụ Lambda | Image (digest), RAM, timeout, `MODEL_URI`, `POINTS_URI` |
 | Hộp (Lambda version) | Dịch vụ Lambda | Bản chụp bất biến của `$LATEST`. Hộp chứa *địa chỉ* model (`MODEL_URI`), không chứa file model |
-| Nhãn `live`, `challenger` | Dịch vụ Lambda | Con trỏ tới hộp; `live` có thêm `RoutingConfig` (trọng số) |
+| Nhãn `live`, `challenger` | Dịch vụ Lambda | Con trỏ tới hộp; `live` (của cả hai kệ) có thêm `RoutingConfig` (trọng số) |
 | Trạng thái mong muốn | Git: `models.auto.tfvars.json`, `canary.auto.tfvars` | Promote hoặc người vận hành sửa |
 | Trạng thái đã tạo | S3 `geolife-<account_id>-tfstate`, key `app/terraform.tfstate` | Terraform so với tfvars để biết cần đổi gì |
 

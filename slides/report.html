@@ -775,7 +775,7 @@ while i &lt; n:
     <text class="hd" x="10" y="262">PHỤC VỤ ASYNC</text>
     <rect class="bx" x="420" y="280" width="170" height="62" fill="#ffeaf0" stroke="#f3a3b6"/><text class="lb" x="505" y="306" text-anchor="middle">SQS geolife-jobs</text><text class="sl" x="505" y="325" text-anchor="middle">hàng đợi job</text>
     <rect class="bx" x="420" y="372" width="170" height="50" fill="#ffeaf0" stroke="#f3a3b6"/><text class="lb" x="505" y="395" text-anchor="middle">DLQ</text><text class="sl" x="505" y="412" text-anchor="middle">job lỗi quá 3 lần</text>
-    <rect class="bx" x="630" y="276" width="170" height="70" fill="#fff0e6" stroke="#f0b98e"/><text class="lb" x="715" y="302" text-anchor="middle">Lambda geolife-worker</text><text class="sl" x="715" y="321" text-anchor="middle">cùng image, chạy model</text><text class="sl" x="715" y="337" text-anchor="middle">@champion</text>
+    <rect class="bx" x="630" y="276" width="170" height="70" fill="#fff0e6" stroke="#f0b98e"/><text class="lb" x="715" y="302" text-anchor="middle">Lambda geolife-worker</text><text class="sl" x="715" y="321" text-anchor="middle">alias live, chia 80/20</text><text class="sl" x="715" y="337" text-anchor="middle">như API</text>
     <rect class="bx" x="850" y="280" width="170" height="62" fill="#e3f5f2" stroke="#8fd3c9"/><text class="lb" x="935" y="306" text-anchor="middle">DynamoDB</text><text class="sl" x="935" y="325" text-anchor="middle">trạng thái + kết quả job</text>
     <path class="ln" d="M505,216 L505,278"/><text class="el" x="511" y="252">gửi job</text>
     <path class="ln" d="M590,311 L628,311"/><path class="dl" d="M505,342 L505,370"/>
@@ -817,7 +817,7 @@ while i &lt; n:
     <div class="col w55">
       <ol class="steps">
         <li><b>API Gateway</b> kết thúc TLS, kiểm giới hạn tốc độ (vượt thì trả 429, request không tới Lambda), đóng gói request thành event JSON và gọi alias <code>live</code>, chờ tối đa 30 s.</li>
-        <li><b>Lambda</b> đổi alias thành một version. Khi đang canary, mỗi lần gọi được chia ngẫu nhiên 80/20 giữa version của champion và challenger.</li>
+        <li><b>Lambda</b> đổi alias thành một version. Khi đang canary, mỗi lần gọi được chia ngẫu nhiên 80/20 giữa version của champion và challenger; job async cũng vậy, chọn lúc worker nhận job.</li>
         <li>Tìm một <b>environment</b> đang rảnh của version đó. Có thì dùng luôn (warm). Không có thì dựng container mới và chạy pha init: import thư viện, tải model từ S3, nạp vào RAM (cold start).</li>
         <li><b>Mangum</b> đổi event thành request ASGI. <b>FastAPI</b> khớp route, kiểm <code>user_id</code> và <code>start</code>.</li>
         <li>Đọc S3: <code>HEAD</code> file của user 5 (không có thì 404), đọc footer parquet, chỉ tải các row group có điểm từ <code>start</code> trở đi.</li>
