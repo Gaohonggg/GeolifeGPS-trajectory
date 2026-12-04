@@ -38,6 +38,11 @@ schema.config.update(base_url=f"{API_URL}/v1")
 @schema.parametrize()
 def test_contract(case):
     response = case.call(timeout=120)
+    if case.operation.definition.raw.get("operationId") == "getStoredPrediction" and response.status_code == 404 \
+            and response.json() == {"detail": "Not Found"}:
+        # endpoint đọc kết quả lưu sẵn chạy trên function geolife-reader (route riêng trên HTTP API); API chạy ở local
+        # (make api) chỉ là function API nên không có route này
+        pytest.skip("stored predictions are served by geolife-reader on AWS")
     # Xác thực chưa bật ở bước này (spec đã khai báo OAuth2), nên bỏ check "API bỏ qua auth"
     excluded = [ignored_auth]
     if response.status_code == 400 and response.json() == {"message": "Bad Request"}:
@@ -104,3 +109,19 @@ def test_job_matches_sync_response():
         else:
             pytest.fail(f"no sync response from {job['result']['model']}")
     assert job["result"] == sync
+
+
+def test_stored_prediction_matches_last_sync_response():
+    """Request sync không có start / end được lưu lại; endpoint đọc trả đúng kết quả đó, kèm `precomputed`."""
+    with httpx.Client(base_url=API_URL, timeout=120) as c:
+        sync = c.post("/v1/users/5/predictions").json()
+        r = c.get("/v1/users/5/prediction")
+        if r.status_code == 404 and r.json() == {"detail": "Not Found"}:
+            pytest.skip("stored predictions are served by geolife-reader on AWS")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    meta = body.pop("precomputed")
+    # Lần chạy tính sẵn có thể ghi đè ngay sau request sync; khi đó kết quả là của lần chạy đó.
+    if meta["source"] == "sync":
+        assert body == sync
+    assert meta["model_version"] >= 1 and meta["data_version"]

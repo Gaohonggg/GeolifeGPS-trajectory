@@ -21,9 +21,11 @@ Response đầu tiên của mỗi environment có header `X-Cold-Start: 1` để
 Mỗi lần gọi, handler đặt `prediction_log.invocation` (Lambda version đang chạy, có phải lần gọi đầu của environment) để
 dòng log dự đoán ghi kèm (`geolife_api.monitoring.prediction_log`).
 
-Function worker dùng cùng image với `image_config.command = geolife_api.lambda_handlers.worker`. Event source mapping
-của Lambda đọc hàng đợi SQS và gọi `worker` với các record (`geolife_api.jobs.worker`). Pha init nạp model theo cùng cách;
-job đầu tiên chờ model nếu pha init hết hạn trước khi nạp xong.
+Function worker dùng cùng image với `image_config.command = geolife_api.lambda_handlers.worker`. Hai event source
+mapping gọi `worker`: hàng đợi job của client (`geolife_api.jobs.worker`) và hàng đợi tính sẵn
+(`geolife_api.precompute.worker`). Handler chọn nhánh theo body của từng record: có `"kind": "precompute"` là message
+tính sẵn, còn lại là job. Pha init nạp model theo cùng cách; message đầu tiên chờ model nếu pha init hết hạn trước khi
+nạp xong.
 
 Mỗi execution environment nạp đúng một model (`MODEL_URI`). Code thuật toán đi kèm từng model version (`code_paths`
 của MLflow) và được import theo tên package `geolife`; hai version trong cùng tiến trình sẽ dùng chung module đã
@@ -48,6 +50,8 @@ from .app.config import Settings
 from .app.main import State, create_app
 from .jobs.worker import Worker, WorkerConfig
 from .monitoring import prediction_log
+from .precompute.queue import SqsPrecomputeQueue, is_precompute
+from .precompute.worker import PrecomputeConfig, PrecomputeWorker
 
 log = logging.getLogger(__name__)
 
@@ -130,14 +134,26 @@ def _take_model(state: State, loader: ModelLoader) -> bool:
     return True
 
 
-def make_worker_handler(worker: Worker) -> Handler:
+def make_worker_handler(jobs: Worker, precompute: PrecomputeWorker | None = None) -> Handler:
+    """Handler của function worker. Record tính sẵn đi tới `precompute`; không có `precompute` thì record đó được trả
+    lại hàng đợi như mọi record không xử lý được."""
     first = True
+
+    def process(record: dict) -> bool:
+        if not is_precompute(record["body"]):
+            return jobs.process(record)
+        if precompute is None:
+            log.error("precompute message %s received but PREDICTIONS_TABLE / PRECOMPUTE_QUEUE_URL are not set",
+                      record["messageId"])
+            return False
+        return precompute.process(record)
 
     def handler(event: dict, context) -> dict:
         nonlocal first
         _set_invocation(context, first)
         first = False
-        return worker.handle(event)
+        return {"batchItemFailures": [{"itemIdentifier": r["messageId"]}
+                                      for r in event.get("Records", []) if not process(r)]}
 
     return handler
 
@@ -162,9 +178,14 @@ def _init(name: str) -> Handler:
         config = WorkerConfig(max_receives=s.job_max_receives, retry_delay_s=s.job_retry_delay_s,
                               stale_s=s.job_stale_s)
         version = prediction_log.registry_version(s.model_uri)
-        handler = make_worker_handler(Worker(state.store, state.jobs, state.queue, loader.get, config,
-                                             monitor=state.monitor,
-                                             model_version=int(version) if version else None))
+        jobs = Worker(state.store, state.jobs, state.queue, loader.get, config, monitor=state.monitor,
+                      model_version=int(version) if version else None)
+        precompute = None
+        if state.predictions is not None and s.precompute_queue_url:
+            precompute = PrecomputeWorker(state.store, state.predictions, SqsPrecomputeQueue(s.precompute_queue_url),
+                                          loader.get, PrecomputeConfig(s.job_max_receives, s.job_retry_delay_s),
+                                          monitor=state.monitor)
+        handler = make_worker_handler(jobs, precompute)
     if loader.wait(s.init_budget_s - (time.perf_counter() - _IMPORT_START)) and name == "api":
         _take_model(state, loader)
     timings = {"importS": round(t0 - _IMPORT_START, 3), "initS": round(time.perf_counter() - _IMPORT_START, 3),

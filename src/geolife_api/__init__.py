@@ -4,6 +4,7 @@ Package này là toàn bộ code trong image; công cụ chạy ở máy dev n�
 
 - `app`: app FastAPI và logic dự đoán (cấu hình, model, nguồn điểm GPS, lỗi, schema).
 - `jobs`: job dự đoán bất đồng bộ (bảng và hàng đợi job, worker).
+- `precompute`: kết quả lưu sẵn (bảng kết quả, lần chạy tính sẵn, endpoint đọc chạy trên function riêng).
 - `monitoring`: dòng log dự đoán kèm metric EMF; job drift.
-- `lambda_handlers`: handler của các function Lambda (`api`, `worker`).
+- `lambda_handlers`: handler của function `api` và `worker`; handler của reader và dispatcher ở `precompute.handlers`.
 """

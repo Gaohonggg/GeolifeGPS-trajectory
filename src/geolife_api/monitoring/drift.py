@@ -1,6 +1,8 @@
 """Phát hiện drift: so phân bố input / output của các dự đoán gần đây với baseline của đúng model version.
 
-Nguồn là dòng log `event = "prediction"` (`geolife_api.monitoring.prediction_log`) của function api và worker.
+Nguồn là dòng log `event = "prediction"` (`geolife_api.monitoring.prediction_log`) của function api và worker, trừ
+dòng của lần chạy tính sẵn (`source = "precompute"`): lần chạy tính cùng một nhóm user cố định trong vài chục giây,
+nên phân bố của nó là phân bố của nhóm đó chứ không phải của traffic mà baseline được dựng.
 Mỗi trường trong `FIELDS` được so bằng PSI (population stability index) trên các bin của baseline:
 
     PSI = Σ_i (a_i − b_i) · ln(a_i / b_i)
@@ -62,7 +64,7 @@ BINS = 10
 SMOOTH = 0.5
 NOISE_PSI = 0.05
 BASELINE_FILE = "baseline.json"
-PREDICTION_FILTER = '{ $.event = "prediction" }'
+PREDICTION_FILTER = '{ $.event = "prediction" && $.source != "precompute" }'
 
 
 # ---- PSI ----

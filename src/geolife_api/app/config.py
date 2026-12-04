@@ -29,3 +29,9 @@ class Settings(BaseSettings):
     job_retry_delay_s: float = 30.0  # lần thử thứ n sau lỗi tạm thời chờ n × chừng này giây
     # Job running quá chừng này giây thì coi worker đã dừng và cho claim lại; phải lớn hơn timeout của worker.
     job_stale_s: float = 150.0
+
+    # Kết quả lưu sẵn (geolife_api.precompute). Thiếu bảng thì endpoint sync không ghi kết quả; worker cần thêm hàng đợi
+    # tính sẵn để chạy nhánh tính sẵn.
+    predictions_table: str | None = None
+    predictions_ttl_days: float = 7.0   # item hết hạn sau chừng này ngày kể từ lúc tính (cột TTL expires_at)
+    precompute_queue_url: str | None = None

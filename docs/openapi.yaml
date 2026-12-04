@@ -14,6 +14,11 @@ info:
     bị cổng HTTP cắt. `POST /users/{userId}/prediction-jobs` chỉ nhận job và trả `202`; model chạy ở worker, client
     đọc kết quả bằng `GET /jobs/{jobId}`. Hai đường cho cùng kết quả trên cùng model version.
 
+    **Kết quả lưu sẵn.** `GET /users/{userId}/prediction` trả kết quả đã tính trước trên toàn bộ dữ liệu của user, không
+    chạy model. Kết quả được tính bởi lần chạy tính sẵn của server cho một nhóm user, hoặc bởi lần gọi
+    `POST /users/{userId}/predictions` gần nhất không có `start` / `end`. Không có kết quả dùng được (`404`) hoặc không
+    đọc được (`503`) thì client gọi `POST /users/{userId}/predictions`.
+
     Quy ước:
     - Thời gian theo ISO 8601, có offset (`2008-10-23T02:53:04Z`).
     - Toạ độ WGS84, độ thập phân.
@@ -84,6 +89,9 @@ paths:
         Không truyền khoảng thời gian thì dùng toàn bộ dữ liệu của user. `start` phải trước `end` (nếu không: `400`).
         User không có trong dữ liệu, hoặc không có điểm nào trong khoảng thời gian: `404`. Có điểm nhưng không đủ để dự đoán:
         `200` kèm abstain.
+
+        Luôn chạy model, không đọc kết quả lưu sẵn. Request không có `start` / `end` thì kết quả được lưu lại, để
+        `GET /users/{userId}/prediction` trả về sau đó.
       parameters:
         - name: userId
           in: path
@@ -126,6 +134,46 @@ paths:
           $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/Unavailable"
+
+  /users/{userId}/prediction:
+    get:
+      summary: Đọc kết quả đã tính trước của user, không chạy model
+      operationId: getStoredPrediction
+      description: |
+        Trả kết quả trên toàn bộ dữ liệu của user đã được tính trước, kèm `precomputed` cho biết kết quả được tính
+        khi nào, bởi đường nào, model và bản dữ liệu nào. Kết quả chỉ được trả khi được tính bởi model đang phục vụ
+        (model chính, và model mới khi đang chia traffic thử), trên bản dữ liệu đang phục vụ, và chưa quá 7 ngày.
+
+        `404` ở endpoint này nghĩa là chưa có kết quả dùng được, không phải user không tồn tại. Gặp `404` hoặc `503`,
+        client gọi `POST /users/{userId}/predictions`.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/UserId"
+      responses:
+        "200":
+          description: Kết quả đã tính trước
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoredPrediction"
+              examples:
+                precomputed:
+                  $ref: "#/components/examples/StoredPrediction"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotPrecomputed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/PrecomputedUnavailable"
 
   /users/{userId}/prediction-jobs:
     post:
@@ -391,6 +439,42 @@ components:
                   format: date-time
         - $ref: "#/components/schemas/Prediction"
 
+    StoredPrediction:
+      allOf:
+        - $ref: "#/components/schemas/UserPrediction"
+        - type: object
+          required: [precomputed]
+          properties:
+            precomputed:
+              $ref: "#/components/schemas/Precomputed"
+
+    Precomputed:
+      type: object
+      description: Kết quả lưu sẵn được tính khi nào, bởi đường nào, model và bản dữ liệu nào
+      required: [source, computed_at, expires_at, model_version, data_version]
+      properties:
+        source:
+          type: string
+          enum: [precompute, sync]
+          description: "`precompute`: lần chạy tính sẵn của server; `sync`: lần gọi `POST /users/{userId}/predictions` không có `start` / `end`"
+        run_id:
+          type: string
+          description: Lần chạy tính sẵn đã tạo kết quả; chỉ có khi `source = precompute`
+        computed_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+          description: Sau thời điểm này kết quả không được trả nữa
+        model_version:
+          type: integer
+          minimum: 1
+          description: Registry version của model đã tính kết quả
+        data_version:
+          type: string
+          description: Bản dữ liệu điểm GPS đã dùng, vd. `v_2`
+
     JobId:
       type: string
       format: uuid
@@ -478,7 +562,8 @@ components:
         code:
           type: string
           enum: [invalid_request, invalid_time_range, unauthorized, forbidden, user_not_found, no_points,
-                 job_not_found, model_unavailable, data_unavailable, jobs_unavailable, worker_crashed, internal_error]
+                 job_not_found, not_precomputed, precomputed_stale, model_unavailable, data_unavailable,
+                 jobs_unavailable, precomputed_unavailable, worker_crashed, internal_error]
         message:
           type: string
           description: Mô tả cho người đọc; client chỉ nên rẽ nhánh theo `code`
@@ -543,6 +628,30 @@ components:
             $ref: "#/components/schemas/Error"
           example:
             error: { code: user_not_found, message: "user 999 not found" }
+    NotPrecomputed:
+      description: |
+        Chưa có kết quả lưu sẵn của user (`not_precomputed`), hoặc kết quả đã lưu không dùng được: tính bởi model hay
+        bản dữ liệu không còn phục vụ, hoặc đã quá 7 ngày (`precomputed_stale`). Client gọi
+        `POST /users/{userId}/predictions`
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            notPrecomputed:
+              value:
+                error: { code: not_precomputed, message: "no stored prediction for user 999" }
+            stale:
+              value:
+                error: { code: precomputed_stale, message: "stored result was made by model version 1; serving model versions: 3" }
+    PrecomputedUnavailable:
+      description: Không đọc được kết quả lưu sẵn; client gọi `POST /users/{userId}/predictions`
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: { code: precomputed_unavailable, message: "stored predictions are unavailable" }
     JobNotFound:
       description: Không có job với `jobId` này, hoặc job đã quá 7 ngày
       content:
@@ -629,6 +738,38 @@ components:
           abstain_reason: no_night_stay
         office:
           abstain_reason: insufficient_workdays
+    StoredPrediction:
+      summary: Kết quả của lần chạy tính sẵn (user 5, toàn bộ dữ liệu, stay_point v1)
+      value:
+        user_id: 5
+        n_points: 109040
+        time_range:
+          start: "2008-10-24T04:12:30Z"
+          end: "2009-03-19T05:46:37Z"
+        model: { name: stay_point, version: 1 }
+        home:
+          lat: 40.0106879
+          lon: 116.3219049
+          hours: 115.43
+          days: 25
+          confidence: 0.55
+          regularity: 0.676
+          margin: 0.001
+        office:
+          lat: 40.0002048
+          lon: 116.3269257
+          hours: 76.07
+          days: 18
+          confidence: 0.55
+          regularity: 0.667
+          margin: 0.976
+        precomputed:
+          source: precompute
+          run_id: "2026-12-04T09:00:00.000Z"
+          computed_at: "2026-12-04T09:00:21.412Z"
+          expires_at: "2026-12-11T09:00:21.000Z"
+          model_version: 1
+          data_version: v_2
     JobRunning:
       summary: Job đang chạy model (user 153)
       value:

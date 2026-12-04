@@ -1,6 +1,6 @@
 """Log dự đoán và metric của app.
 
-Mỗi lần dự đoán thành công (endpoint sync hoặc job) ghi đúng một dòng log `event = "prediction"`. Dòng này có hai vai:
+Mỗi lần dự đoán thành công (endpoint sync, job, lần chạy tính sẵn) ghi đúng một dòng log `event = "prediction"`. Dòng này có hai vai:
 
 - Log dự đoán: model đã chạy, tóm tắt input, output, thời gian. Đọc bằng CloudWatch Logs Insights; job drift so phân
   bố của các trường `input*` / output với baseline của đúng registry version.
@@ -111,7 +111,7 @@ class Monitor:
         inv = invocation.get()
         fields = {
             "event": "prediction",
-            "source": source,                             # sync | job
+            "source": source,                             # sync | job | precompute
             "userId": user_id,
             "Function": self.function,
             "ModelVersion": self.model_version,
