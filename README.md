@@ -26,7 +26,7 @@
 | ⚡ **Serverless** | Lambda container arm64 sau HTTP API Gateway; không VPC, không thành phần tính tiền theo giờ |
 | 🐤 **Canary trên alias** | `@champion` / `@challenger` trên registry → Lambda version bất biến → alias `live` chia `canary_weight` % |
 | 📬 **Sync + async** | Endpoint sync, và job async qua SQS → worker → DynamoDB, có DLQ và chống xử lý trùng |
-| 🗂️ **Kết quả lưu sẵn** | Server tính trước cho một nhóm user, app đọc bằng một GetItem; không có kết quả thì fallback sync và ghi lại |
+| 🗂️ **Kết quả lưu sẵn** | Server tính trước cho một nhóm user, app đọc bằng một GetItem; bảng trượt thì server tính ngay trong lần đọc và lưu lại |
 | 📈 **Monitoring & drift** | Metric EMF theo model version, alarm → SNS, dashboard; job PSI mỗi phút so với baseline |
 
 ---
@@ -95,7 +95,8 @@ flowchart TB
     reader["Lambda geolife-reader"] -->|GetItem| preds
   end
   apigw -->|"GET /v1/users/{id}/prediction"| reader
-  api -->|"sync không start / end: ghi"| preds
+  reader -->|"trượt: gọi alias live"| live
+  api -->|"tính khi trượt, sync không start / end: ghi"| preds
 
   subgraph obs["Monitoring"]
     direction LR
@@ -173,7 +174,7 @@ uv run jupyter nbconvert --to notebook --execute --inplace preprocess/v_1/prepro
 | Method | Đường dẫn | Việc làm |
 | --- | --- | --- |
 | `GET` | `/v1/health` | kiểm tra sống |
-| `GET` | `/v1/users/{userId}/prediction` | kết quả lưu sẵn của user, không chạy model; `404` thì gọi endpoint sync |
+| `GET` | `/v1/users/{userId}/prediction` | kết quả trên toàn bộ điểm của user: đọc bảng lưu sẵn, trượt thì tính ngay và lưu lại (`stored.hit`) |
 | `POST` | `/v1/users/{userId}/predictions` | chạy model trong request, trả home / office (`?start=&end=` tuỳ chọn); không có `start` / `end` thì ghi kết quả vào bảng lưu sẵn |
 | `POST` | `/v1/users/{userId}/prediction-jobs` | nhận job, trả `202` + `job_id` |
 | `GET` | `/v1/jobs/{jobId}` | trạng thái và kết quả job |
