@@ -125,7 +125,7 @@ flowchart LR
 | Chạy FastAPI | Mangum + `awslambdaric` | Lambda Web Adapter | Cùng app ở local và trên Lambda; handler Python tường minh |
 | RAM | 2 048 MB | 1 769 / 3 008 MB | Request lớn nhất dùng 1,5 GB; 3 008 MB không nhanh hơn ([`sizing.md`](serving/sizing.md)) |
 | Pha init | Nạp model ở thread nền, init dừng chờ ở 8,5 s | Nạp tuần tự | Import + nạp model mất 7–12 s, sát trần 10 s; quá trần thì Lambda chạy init lại trong request |
-| Deploy model | Lambda version bất biến + alias có trọng số | CodeDeploy | Rollback là dán alias về version cũ; dừng quan sát bao lâu tuỳ ý |
+| Deploy model | Lambda version bất biến + alias có trọng số | CodeDeploy | Rollback là trỏ alias về version cũ; dừng quan sát bao lâu tuỳ ý |
 | Async | SQS + worker Lambda + DynamoDB | Lambda async invoke, Step Functions | Thấy độ sâu hàng đợi, số lần thử, DLQ; ghi có điều kiện chặn xử lý trùng |
 | Kết quả lưu sẵn | DynamoDB + reader riêng; trượt thì reader gọi function API | Redis; endpoint trong function API; client tự fallback | Đọc theo khoá vài ms, không VPC; lần đọc trúng không chờ nạp model; client gọi một lần và luôn có kết quả |
 | Drift | PSI mỗi phút trên log dự đoán, baseline theo model version | KS test | Một số cho mọi loại trường; baseline chỉ là số đếm theo bin |

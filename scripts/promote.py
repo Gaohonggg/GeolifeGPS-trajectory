@@ -3,23 +3,23 @@ của @challenger, live chia `canary_weight` % request (API) và job (worker) sa
 
     uv run python scripts/promote.py [--champion-only] [--auto-approve]
 
-Mỗi function (API, worker) là một kệ; mỗi Lambda version là một hộp đã đóng, chứa một image và một registry version,
-không sửa được và không bị xoá. Alias live / challenger là nhãn dán lên hộp. Hai function dùng chung
-`latest_model_version`, nên một lần đóng hộp đóng cùng lúc ở cả hai kệ; các bước 3–4 chạy cho từng kệ.
+Mỗi function chạy model (API, worker) có các Lambda version bất biến: mỗi version chứa một image và một registry
+version (`MODEL_URI`), không sửa được và không bị xoá. Alias live / challenger trỏ vào một version. Hai function dùng
+chung `latest_model_version`, nên một lần đóng version mới xảy ra ở cả hai function; bước 3–4 chạy cho từng function.
 
 1. Đổi @champion / @challenger thành số version (không có @champion thì dừng, AWS giữ nguyên); version nào chưa có
    bản phát hành trên S3 thì phát hành (geolife.publish).
 2. `terraform apply` để cấu hình làm việc ($LATEST) theo code và cấu hình hiện tại (image mới nhất trong ECR, RAM,
-   timeout…); cấu hình đổi thì Lambda đóng một hộp mới.
-3. Nhãn live: tìm hộp có cùng cấu hình với $LATEST (trừ MODEL_URI) và chứa model của @champion, theo thứ tự: hộp
-   đang dán live → hộp đang dán challenger → hộp mới nhất còn lại. Không có thì đóng hộp mới: đặt model của
-   $LATEST trong `infra/app/models.auto.tfvars.json`, `terraform apply`, đọc số version vừa đóng.
-4. Nhãn challenger: không có @challenger hoặc @challenger trùng @champion thì dán lên hộp của live (live nhận 100%);
-   có thì tìm hoặc đóng hộp như bước 3.
-5. Ghi hai nhãn vào tfvars và `terraform apply`. Tỉ lệ chia (`canary_weight`) nằm trong `canary.auto.tfvars`,
+   timeout…); cấu hình đổi thì Lambda đóng một version mới.
+3. Alias live: tìm version có cùng cấu hình với $LATEST (trừ MODEL_URI) và chứa model của @champion, theo thứ tự:
+   version live đang trỏ → version challenger đang trỏ → version mới nhất còn lại. Không có thì đóng version mới:
+   đặt model của $LATEST trong `infra/app/models.auto.tfvars.json`, `terraform apply`, đọc số version vừa đóng.
+4. Alias challenger: không có @challenger hoặc @challenger trùng @champion thì trỏ vào version của live (live nhận
+   100%); có thì tìm hoặc đóng version như bước 3.
+5. Ghi hai alias vào tfvars và `terraform apply`. Tỉ lệ chia (`canary_weight`) nằm trong `canary.auto.tfvars`,
    promote không sửa.
 
-Hộp cũ được dùng lại khi rollback hay huỷ canary mà không phải đóng mới, miễn là cùng image hiện tại.
+Version cũ được dùng lại khi rollback hay huỷ canary mà không phải đóng mới, miễn là cùng image hiện tại.
 """
 from __future__ import annotations
 
@@ -38,14 +38,14 @@ from geolife import publish
 from geolife.paths import ROOT
 from geolife.register import env, load_env_file
 
-# Function → khoá Lambda version của function đó trong nhãn live / challenger của tfvars.
+# Function → khoá Lambda version của function đó trong mục live / challenger của tfvars.
 FUNCTIONS = {"geolife-api": "lambda_version", "geolife-worker": "worker_version"}
 APP_DIR = ROOT / "infra" / "app"
 TFVARS = APP_DIR / "models.auto.tfvars.json"
 
 
 @dataclass(frozen=True)
-class Box:
+class FunctionVersion:
     """Một Lambda version: model nó chứa và phần cấu hình còn lại (image, RAM, timeout, biến môi trường khác)."""
     lambda_version: str
     config: str
@@ -53,8 +53,8 @@ class Box:
 
 
 @dataclass(frozen=True)
-class Labels:
-    """Lambda version mà mỗi nhãn dán lên. `challenger == live`: không chia traffic."""
+class AliasTargets:
+    """Lambda version mà mỗi alias trỏ vào. `challenger == live`: không chia traffic."""
     live: int
     challenger: int
 
@@ -68,7 +68,7 @@ def alias_version(client: MlflowClient, model_name: str, alias: str) -> int | No
 
 
 def registry_targets(champion: int | None, challenger: int | None) -> tuple[int, int | None]:
-    """Registry version cho hai nhãn. Không có @champion thì dừng; @challenger trùng @champion coi như không có."""
+    """Registry version cho hai alias. Không có @champion thì dừng; @challenger trùng @champion coi như không có."""
     if champion is None:
         raise SystemExit("registry chưa có alias @champion; AWS giữ nguyên")
     return champion, (None if challenger == champion else challenger)
@@ -91,38 +91,39 @@ def model_uri(bucket: str, model_name: str, version: int) -> str:
     return f"s3://{bucket}/{publish.version_prefix(model_name, version)}model"
 
 
-def find_box(boxes: list[Box], config: str, uri: str, prefer: list[int | None]) -> int | None:
+def find_version(versions: list[FunctionVersion], config: str, uri: str, prefer: list[int | None]) -> int | None:
     """Lambda version có cấu hình `config` và chứa model `uri`; ưu tiên version trong `prefer` theo thứ tự,
     sau đó version mới nhất."""
-    matches = {int(b.lambda_version) for b in boxes
-               if b.lambda_version != "$LATEST" and b.config == config and b.model_uri == uri}
+    matches = {int(v.lambda_version) for v in versions
+               if v.lambda_version != "$LATEST" and v.config == config and v.model_uri == uri}
     for v in prefer:
         if v in matches:
             return v
     return max(matches, default=None)
 
 
-def assign_labels(champion: int, challenger: int | None, current: Labels | None,
-                  find: Callable[[int, list[int | None]], int | None], close: Callable[[int], int]) -> Labels:
-    """Chọn hộp cho hai nhãn. `find(model_version, prefer)` tìm hộp cùng image hiện tại chứa model đó;
-    `close(model_version)` đóng hộp mới và trả số version. Hộp của live chọn trước, nên khi phải đóng hai hộp
-    thì hộp của @champion có số nhỏ hơn."""
+def assign_aliases(champion: int, challenger: int | None, current: AliasTargets | None,
+                   find: Callable[[int, list[int | None]], int | None],
+                   publish_new: Callable[[int], int]) -> AliasTargets:
+    """Chọn Lambda version cho hai alias. `find(model_version, prefer)` tìm version cùng image hiện tại chứa model
+    đó; `publish_new(model_version)` đóng version mới và trả số version. Version của live chọn trước, nên khi phải
+    đóng hai version thì version của @champion có số nhỏ hơn."""
     prefer = [current.live, current.challenger] if current else []
 
-    def box_for(version: int) -> int:
-        box = find(version, prefer)
-        if box is None:
-            box = close(version)
-            print(f"đã đóng Lambda version {box} (registry v{version})")
+    def version_for(model_version: int) -> int:
+        v = find(model_version, prefer)
+        if v is None:
+            v = publish_new(model_version)
+            print(f"đã đóng Lambda version {v} (registry v{model_version})")
         else:
-            print(f"dùng lại Lambda version {box} (registry v{version})")
-        return box
+            print(f"dùng lại Lambda version {v} (registry v{model_version})")
+        return v
 
-    live = box_for(champion)
-    return Labels(live, live if challenger is None else box_for(challenger))
+    live = version_for(champion)
+    return AliasTargets(live, live if challenger is None else version_for(challenger))
 
 
-def describe(lam, function: str, qualifier: str) -> Box:
+def describe(lam, function: str, qualifier: str) -> FunctionVersion:
     """Cấu hình của một Lambda version (hoặc $LATEST), tách MODEL_URI ra khỏi phần còn lại."""
     fn = lam.get_function(FunctionName=function, Qualifier=qualifier)
     c = fn["Configuration"]
@@ -139,10 +140,10 @@ def describe(lam, function: str, qualifier: str) -> Box:
         "env": env_vars,
         "logging": c.get("LoggingConfig"),
     }
-    return Box(qualifier, json.dumps(config, sort_keys=True), uri)
+    return FunctionVersion(qualifier, json.dumps(config, sort_keys=True), uri)
 
 
-def list_boxes(lam, function: str) -> list[Box]:
+def list_versions(lam, function: str) -> list[FunctionVersion]:
     """Mọi Lambda version đã đóng của function (bỏ $LATEST)."""
     versions = [v["Version"] for page in lam.get_paginator("list_versions_by_function").paginate(
         FunctionName=function) for v in page["Versions"] if v["Version"] != "$LATEST"]
@@ -157,13 +158,14 @@ def write_tfvars(tfvars: dict) -> None:
     TFVARS.write_text(json.dumps(tfvars, indent=2) + "\n")
 
 
-def current_labels(tfvars: dict, key: str = "lambda_version") -> Labels | None:
-    """Nhãn đang dán trên một kệ; `key` là khoá Lambda version của function đó (FUNCTIONS)."""
+def current_aliases(tfvars: dict, key: str = "lambda_version") -> AliasTargets | None:
+    """Lambda version mà hai alias của một function đang trỏ vào; `key` là khoá Lambda version của function đó
+    (FUNCTIONS)."""
     live = tfvars.get("live", {}).get(key)
     if live is None:
         return None
     challenger = (tfvars.get("challenger") or {}).get(key, live)
-    return Labels(live, challenger)
+    return AliasTargets(live, challenger)
 
 
 def terraform(*args: str, capture: bool = False) -> str:
@@ -216,44 +218,44 @@ def main(argv=None):
 
     lam = session.client("lambda")
     latest_config = {f: describe(lam, f, "$LATEST").config for f in FUNCTIONS}
-    boxes = {f: list_boxes(lam, f) for f in FUNCTIONS}
+    versions = {f: list_versions(lam, f) for f in FUNCTIONS}
 
-    def close(version: int) -> dict[str, int]:
-        """Đóng hộp chứa `version` ở mọi kệ; trả Lambda version mới theo khoá của từng function."""
+    def publish_new(version: int) -> dict[str, int]:
+        """Đóng Lambda version chứa registry `version` ở mọi function; trả version mới theo khoá của từng function."""
         if tfvars["latest_model_version"] == version:
-            # $LATEST đã chứa model này với cấu hình hiện tại mà không có hộp nào khớp: Lambda không đóng thêm
-            # khi cấu hình không đổi, nên không có cách đóng hộp ở đây.
+            # $LATEST đã chứa model này với cấu hình hiện tại mà không có version nào khớp: Lambda không đóng thêm
+            # version khi cấu hình không đổi, nên không đóng được version mới ở đây.
             raise SystemExit(f"$LATEST đã chứa v{version} nhưng không có Lambda version nào khớp; kiểm tra function")
-        # Các nhãn giữ hộp cũ trong lúc đóng.
+        # Hai alias vẫn trỏ vào version cũ trong lúc đóng.
         tfvars["latest_model_version"] = version
         write_tfvars(tfvars)
         apply(a.auto_approve)
-        closed = published_versions()
+        published = published_versions()
         for f, key in FUNCTIONS.items():
-            boxes[f].append(describe(lam, f, str(closed[key])))
-        return closed
+            versions[f].append(describe(lam, f, str(published[key])))
+        return published
 
-    labels = {}
+    targets = {}
     for f, key in FUNCTIONS.items():
         print(f"{f}:")
-        labels[key] = assign_labels(
-            champion, challenger, current_labels(tfvars, key),
-            find=lambda version, prefer, f=f: find_box(boxes[f], latest_config[f],
-                                                       model_uri(bucket, model_name, version), prefer),
-            close=lambda version, key=key: close(version)[key])
+        targets[key] = assign_aliases(
+            champion, challenger, current_aliases(tfvars, key),
+            find=lambda version, prefer, f=f: find_version(versions[f], latest_config[f],
+                                                           model_uri(bucket, model_name, version), prefer),
+            publish_new=lambda version, key=key: publish_new(version)[key])
 
-    tfvars["live"] = {key: lb.live for key, lb in labels.items()} | {"model_version": champion}
-    tfvars["challenger"] = {key: lb.challenger for key, lb in labels.items()} | {
+    tfvars["live"] = {key: t.live for key, t in targets.items()} | {"model_version": champion}
+    tfvars["challenger"] = {key: t.challenger for key, t in targets.items()} | {
         "model_version": champion if challenger is None else challenger}
     write_tfvars(tfvars)
     apply(a.auto_approve)
     for f, key in FUNCTIONS.items():
-        lb = labels[key]
-        if lb.challenger == lb.live:
-            print(f"{f}: live → Lambda version {lb.live} (registry v{champion}) 100%; challenger trùng live")
+        t = targets[key]
+        if t.challenger == t.live:
+            print(f"{f}: live → Lambda version {t.live} (registry v{champion}) 100%; challenger trùng live")
         else:
-            print(f"{f}: live → Lambda version {lb.live} (registry v{champion}), chia canary_weight % sang "
-                  f"challenger → Lambda version {lb.challenger} (registry v{challenger})")
+            print(f"{f}: live → Lambda version {t.live} (registry v{champion}), chia canary_weight % sang "
+                  f"challenger → Lambda version {t.challenger} (registry v{challenger})")
 
 
 if __name__ == "__main__":

@@ -13,34 +13,34 @@ Một thay đổi đi tới traffic thật qua ba lớp: thứ được đóng g
 
 Image không chứa package `geolife`: code thuật toán đi kèm model, nên một image chạy được mọi registry version và đổi model không phải build image.
 
-## 2. Kệ, hộp, nhãn
+## 2. Function, Lambda version, alias
 
-- Mỗi function chạy model là một **kệ**: `geolife-api` và `geolife-worker`.
-- Mỗi **Lambda version** là một **hộp** đóng kín: một image, một `MODEL_URI`, cùng RAM, timeout, biến môi trường lúc đóng. Đánh số tăng dần, không sửa.
-- **Alias** là **nhãn**. `live` là nhãn được gọi (API Gateway, event source mapping, reader khi trượt); `challenger` là nhãn của model đang thử, gọi thẳng qua Function URL.
-- `$LATEST` là **bàn đóng gói** mà Terraform sửa; cấu hình đổi thì Lambda đóng hộp mới (`publish = true`).
+- Hai function chạy model: `geolife-api` và `geolife-worker`.
+- Mỗi **Lambda version** là bản chụp bất biến của function: một image, một `MODEL_URI`, cùng RAM, timeout, biến môi trường lúc đóng. Đánh số tăng dần, không sửa.
+- **Alias** trỏ vào một version, hoặc chia trọng số giữa hai version. `live` là alias được gọi (API Gateway, event source mapping, reader khi trượt); `challenger` là alias của model đang thử, gọi thẳng qua Function URL.
+- `$LATEST` là cấu hình làm việc mà Terraform sửa; cấu hình đổi thì Lambda đóng (publish) một version mới (`publish = true`).
 
 ```mermaid
 flowchart LR
-  tf["Terraform<br/>(image, MODEL_URI, RAM…)"] --> latest["$LATEST<br/>bàn đóng gói"]
-  latest -->|"cấu hình đổi → đóng hộp"| shelf
-  subgraph shelf["Kệ geolife-api"]
+  tf["Terraform<br/>(image, MODEL_URI, RAM…)"] --> latest["$LATEST<br/>cấu hình làm việc"]
+  latest -->|"cấu hình đổi → đóng version"| versions
+  subgraph versions["Lambda version của geolife-api"]
     v1["…"] ~~~ v24["24<br/>984801742c54 · v3"] ~~~ v25["25<br/>984801742c54 · v1"]
   end
-  live(["nhãn live"]) -->|"80%"| v25
+  live(["alias live"]) -->|"80%"| v25
   live -->|"20%"| v24
-  chal(["nhãn challenger"]) --> v24
+  chal(["alias challenger"]) --> v24
   apigw{{"API Gateway"}} --> live
   reader["geolife-reader (trượt)"] --> live
 ```
 
-Mỗi hộp có execution environment riêng: dán nhãn lên hộp khác thì request đầu tới hộp đó có cold start. Hai kệ dùng chung `latest_model_version` cho `$LATEST`, nên mỗi lần đóng hộp xảy ra ở cả hai kệ.
+Mỗi Lambda version có execution environment riêng: chuyển alias sang version khác thì request đầu tới version đó có cold start. Hai function dùng chung `latest_model_version` cho `$LATEST`, nên mỗi lần đóng version xảy ra ở cả hai function.
 
 Trạng thái hiện tại nằm trong [`infra/app/models.auto.tfvars.json`](../../../../infra/app/models.auto.tfvars.json); `git log` của file này là lịch sử deploy.
 
 ## 3. `make aws-promote`
 
-[`scripts/promote.py`](../../../../scripts/promote.py): registry quyết định *model nào* đóng vai gì; promote quyết định *hộp nào* mang nhãn nào.
+[`scripts/promote.py`](../../../../scripts/promote.py): registry quyết định *model nào* đóng vai gì; promote quyết định mỗi alias trỏ vào *Lambda version nào*.
 
 ```mermaid
 sequenceDiagram
@@ -53,12 +53,12 @@ sequenceDiagram
   P->>R: @champion, @challenger → số version
   P->>S3: có models/…/v=<n>/manifest.json? thiếu thì geolife.publish
   P->>TF: apply (đưa $LATEST theo code, image mới nhất)
-  TF->>L: $LATEST đổi thì đóng hộp mới
-  P->>L: ListVersionsByFunction + GetFunction: cấu hình của từng hộp
-  Note over P: tìm hộp cho live, rồi cho challenger
-  opt không có hộp phù hợp
+  TF->>L: $LATEST đổi thì đóng version mới
+  P->>L: ListVersionsByFunction + GetFunction: cấu hình của từng version
+  Note over P: tìm version cho live, rồi cho challenger
+  opt không có version phù hợp
     P->>TF: latest_model_version = model cần, apply
-    TF->>L: MODEL_URI đổi → đóng hộp mới
+    TF->>L: MODEL_URI đổi → đóng version mới
   end
   P->>TF: ghi live, challenger vào models.auto.tfvars.json, apply
   TF->>L: UpdateAlias (version, trọng số)
@@ -67,30 +67,30 @@ sequenceDiagram
 1. Đọc `@champion` / `@challenger`. Không có `@champion` thì dừng; `@challenger` trùng `@champion` coi như không có.
 2. Phát hành lên S3 version còn thiếu: tải thư mục MLflow model, upload, ghi `manifest.json` sau cùng bằng conditional write.
 3. `terraform apply` để `$LATEST` khớp code (image mới nhất, RAM, timeout…).
-4. **Nhãn `live` theo `@champion`:** tìm hộp cùng cấu hình với `$LATEST` (trừ `MODEL_URI`) và chứa model của `@champion`, ưu tiên hộp đang mang `live` → đang mang `challenger` → mới nhất còn lại. Không có thì đóng hộp mới.
-5. **Nhãn `challenger`:** không có `@challenger` thì trùng `live`; có thì tìm hoặc đóng hộp như bước 4, `live` chia `canary_weight` % sang.
+4. **Alias `live` theo `@champion`:** tìm version cùng cấu hình với `$LATEST` (trừ `MODEL_URI`) và chứa model của `@champion`, ưu tiên version `live` đang trỏ → version `challenger` đang trỏ → mới nhất còn lại. Không có thì đóng version mới.
+5. **Alias `challenger`:** không có `@challenger` thì trùng `live`; có thì tìm hoặc đóng version như bước 4, `live` chia `canary_weight` % sang.
 6. Ghi `models.auto.tfvars.json`, apply: alias đổi trong vài giây.
 
 | Lựa chọn | Lý do |
 | --- | --- |
-| So cả cấu hình, không chỉ image và model | Đổi RAM hay timeout cũng phải tới traffic thật; chỉ so image và model thì promote dùng lại hộp có RAM cũ |
-| Ưu tiên hộp đang mang nhãn | Đã có environment ấm, tránh cold start không cần thiết |
-| Lambda không tự dùng lại hộp trùng cấu hình | Trở lại một cấu hình cũ vẫn đóng hộp mới; việc tìm hộp cũ là của promote |
+| So cả cấu hình, không chỉ image và model | Đổi RAM hay timeout cũng phải tới traffic thật; chỉ so image và model thì promote dùng lại version có RAM cũ |
+| Ưu tiên version alias đang trỏ vào | Đã có environment ấm, tránh cold start không cần thiết |
+| Lambda không tự dùng lại version trùng cấu hình | Trở lại một cấu hình cũ vẫn đóng version mới; việc tìm version cũ là của promote |
 
 ## 4. Tình huống thường gặp
 
 | Muốn | Làm | Kết quả |
 | --- | --- | --- |
-| Đưa code mới ra traffic | Commit → `make aws-push` → `make aws-promote` | Hộp mới cho mỗi nhãn với image mới, cùng model; tỉ lệ canary giữ nguyên |
+| Đưa code mới ra traffic | Commit → `make aws-push` → `make aws-promote` | Version mới cho mỗi alias với image mới, cùng model; tỉ lệ canary giữ nguyên |
 | Đưa model mới ra traffic | Gắn alias trên registry → `make aws-promote` | Xem [`deploy_strategies.md`](deploy_strategies.md) mục 4 |
-| Đổi RAM, timeout, biến môi trường | Sửa `variables.tf` → `make aws-promote` | `make aws-deploy` một mình chỉ đóng hộp, nhãn vẫn ở hộp cũ |
-| Đổi tỉ lệ canary | Sửa `canary.auto.tfvars` → `make aws-deploy` | Trọng số đổi ngay ở cả hai kệ, không đóng hộp |
-| Đổi reserved concurrency, throttling, retention | Sửa biến → `make aws-deploy` | Không phải cấu hình của hộp |
-| Rollback model | Chuyển `@champion` về version cũ → `make aws-promote` | Dán `live` lên hộp cũ cùng image hiện tại |
-| Rollback code | Revert commit → `make aws-push` → `make aws-promote` | Hộp mới với image của code cũ |
+| Đổi RAM, timeout, biến môi trường | Sửa `variables.tf` → `make aws-promote` | `make aws-deploy` một mình chỉ đóng version, alias vẫn trỏ vào version cũ |
+| Đổi tỉ lệ canary | Sửa `canary.auto.tfvars` → `make aws-deploy` | Trọng số đổi ngay ở cả hai function, không đóng version |
+| Đổi reserved concurrency, throttling, retention | Sửa biến → `make aws-deploy` | Không phải cấu hình của Lambda version |
+| Rollback model | Chuyển `@champion` về version cũ → `make aws-promote` | Trỏ `live` vào version cũ cùng image hiện tại |
+| Rollback code | Revert commit → `make aws-push` → `make aws-promote` | Version mới với image của code cũ |
 | Chặn mọi request ngay | `make aws-pause` / `make aws-resume` | Reserved concurrency về 0; client nhận `503` |
 
-**Giới hạn của rollback.** ECR chỉ giữ 5 image có tag gần nhất. Hộp dùng image đã bị xoá thì không chạy được nữa.
+**Giới hạn của rollback.** ECR chỉ giữ 5 image có tag gần nhất. Lambda version dùng image đã bị xoá thì không chạy được nữa.
 
 ## 5. Lưu ở đâu
 
@@ -99,6 +99,6 @@ sequenceDiagram
 | Model (registry version n) | S3 `models/geolife_home_office/v=<n>/model/` + `manifest.json` |
 | Dữ liệu điểm | S3 `data/serving/v_<n>/points/user=<id>.parquet` |
 | Code | ECR `geolife-api:<git-sha>` |
-| Hộp, nhãn | Dịch vụ Lambda: hộp chứa *địa chỉ* model (`MODEL_URI`), không chứa file model |
+| Lambda version, alias | Dịch vụ Lambda: version chứa *địa chỉ* model (`MODEL_URI`), không chứa file model |
 | Trạng thái mong muốn | Git: `models.auto.tfvars.json`, `canary.auto.tfvars` |
 | Trạng thái đã tạo | S3 `geolife-<account_id>-tfstate`, key `app/terraform.tfstate` |
