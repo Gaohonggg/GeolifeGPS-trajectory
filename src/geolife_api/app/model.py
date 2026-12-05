@@ -1,4 +1,4 @@
-"""Nạp model version từ MLflow registry và chạy trên điểm của một user."""
+"""Nạp model version (MLflow registry hoặc bản phát hành trên S3) và chạy trên điểm của một user."""
 from __future__ import annotations
 
 import logging

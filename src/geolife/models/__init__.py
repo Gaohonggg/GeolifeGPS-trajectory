@@ -1,4 +1,4 @@
-"""Model tìm home / office. Mỗi model có version, tham số ở `models/<tên>/v_<k>/config.yaml`.
+"""Model tìm home / office. Mỗi model có version, tham số ở `models_tuning/<tên>/v_<k>/config.yaml`.
 
     from geolife.models import load_model
     model = load_model("stay_point", version=1)

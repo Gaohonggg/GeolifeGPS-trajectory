@@ -43,7 +43,7 @@ def test_contract(case):
         # endpoint đọc kết quả lưu sẵn chạy trên function geolife-reader (route riêng trên HTTP API); API chạy ở local
         # (make api) chỉ là function API nên không có route này
         pytest.skip("stored predictions are served by geolife-reader on AWS")
-    # Xác thực chưa bật ở bước này (spec đã khai báo OAuth2), nên bỏ check "API bỏ qua auth"
+    # API không thực thi xác thực OAuth2 khai báo trong spec, nên bỏ check "API bỏ qua auth"
     excluded = [ignored_auth]
     if response.status_code == 400 and response.json() == {"message": "Bad Request"}:
         # API Gateway tự trả 400 cho path có percent-encoding không giải mã được (vd. jobId "%25"), không chuyển tới
@@ -101,7 +101,7 @@ def test_job_matches_sync_response():
             assert time.monotonic() < deadline, job
             time.sleep(1)
         assert job["status"] == "succeeded", job
-        # Khi đang canary, request sync có thể vào version của @challenger; job luôn chạy model của @champion.
+        # Khi đang canary, request sync và job được chia model độc lập với nhau: gọi sync lại tới khi trùng model của job.
         for _ in range(30):
             sync = c.post("/v1/users/5/predictions").json()
             if sync["model"] == job["result"]["model"]:

@@ -62,7 +62,7 @@ variable "data_version" {
   description = "Bản dữ liệu điểm theo user: s3://…/data/serving/v_<n>; v_2 = v_1 + user mô phỏng drift"
 }
 
-# 2 048 MB: request lớn nhất dùng tới 1,5 GB trên Lambda; 1 769 / 3 008 MB không nhanh hơn (docs/infra/lambda/serving/sizing.md, L2).
+# 2 048 MB: request lớn nhất dùng tới 1,5 GB trên Lambda; 1 769 / 3 008 MB không nhanh hơn (docs/infra/lambda/serving/sizing.md mục 3).
 variable "api_memory" {
   type    = number
   default = 2048

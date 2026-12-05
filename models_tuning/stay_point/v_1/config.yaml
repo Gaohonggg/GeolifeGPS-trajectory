@@ -1,6 +1,6 @@
 # stay_point v_1: GPS -> stay (Li et al., 2008) -> place -> home / office.
 # Cách chọn từng tham số (chạy trên dev): docs/models/stay_point_v1.md, tái lập bằng tuning.ipynb (cùng thư mục).
-# Đã có kết quả trong results/ thì không sửa: đổi tham số -> tạo v_2.
+# Đã có kết quả trong results/ thì không sửa: đổi tham số -> tạo version mới.
 
 name: stay_point
 version: 1

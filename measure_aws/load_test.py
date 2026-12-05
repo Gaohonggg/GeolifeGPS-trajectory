@@ -249,8 +249,8 @@ def summarize(out_dir: Path) -> list[dict]:
             ok = [x for x in recs if x["status"] == 200]
             span = max(x["t"] + x["s"] for x in recs) - min(x["t"] for x in recs)
             by_model = {m: sum(x["model"] == m for x in ok) for m in sorted({x["model"] for x in ok})}
-            # Đang canary thì 20% request vào model khác; latency so với async (worker chạy model của live) lấy
-            # model nhận nhiều request nhất, bỏ request có cold start
+            # Khi đang canary, `canary_weight` % request vào model của challenger: latency tính trên model nhận nhiều
+            # request nhất, bỏ request có cold start; các model còn lại ghi riêng ở `other_models`
             main = max(by_model, key=by_model.get) if by_model else None
             lat = [x["s"] for x in ok if not x["cold"] and x["model"] == main]
             other = {m: [x["s"] for x in ok if not x["cold"] and x["model"] == m] for m in by_model if m != main}

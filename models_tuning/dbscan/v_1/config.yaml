@@ -9,7 +9,7 @@ data_version: 1               # dữ liệu data/preprocess/v_1
 
 params:
   # cụm (place)
-  cell_center: grid           # v_2: weighted
+  cell_center: grid           # tâm hình học của ô
   cell_m: 30                  # cạnh ô lưới
   eps_m: 100                  # bán kính láng giềng của DBSCAN
   min_time_min: 240           # tổng thời gian tối thiểu trong bán kính eps để ô là lõi
