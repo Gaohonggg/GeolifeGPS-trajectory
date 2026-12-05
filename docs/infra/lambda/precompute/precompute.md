@@ -192,7 +192,7 @@ Message tính sẵn không có trạng thái để đánh dấu: user lỗi ch�
 | Nhóm tính sẵn | 100 user, seed 42 | `precompute_users`, `precompute_seed` | Cùng nhóm ở mọi lần chạy trên cùng bản dữ liệu |
 | TTL của item | 7 ngày | `predictions_ttl_days` | Mục 6 |
 | Concurrency của hàng đợi tính sẵn | 5 | `precompute_max_concurrency` | Dưới 10 của hàng đợi job: lúc lần chạy đang chạy, job của client vẫn có worker |
-| RAM / timeout của reader | 256 MB / `api_timeout` (29 s) | `reader_memory`, `api_timeout` | Lần trúng chạy 16 ms, dùng 114 MB; timeout phải đủ chờ function API khi trượt |
+| RAM / timeout của reader | 256 MB / `api_timeout` (29 s) | `reader_memory`, `api_timeout` | Lần trúng chạy 16 ms, dùng 116 MB; timeout phải đủ chờ function API khi trượt |
 | Reserved concurrency của reader | 20 | `reader_reserved_concurrency` | Trần chi phí; trần thật của lần đọc là throttling của stage (30 request/giây) |
 | `COMPUTE_TIMEOUT_S` | 27 s | `api_timeout − 2` | Mục 8 |
 | Client DynamoDB | kết nối 1 s, đọc 1 s, tối đa 2 lần | `CLIENT_CONFIG` ([`store.py`](../../../../src/geolife_api/precompute/store.py)) | Bảng chậm thì chuyển sang tính, không giữ request |
@@ -218,8 +218,13 @@ Job drift bỏ dòng `source = "precompute"`: lần chạy tính sẵn chạy mo
 
 Chi tiết phép đo: [`measure_aws/precompute.ipynb`](../../../../measure_aws/precompute.ipynb).
 
+![Thời gian phía client: đọc trúng, đọc trượt, gọi sync](../images/precompute_read_latency.png)
+
 | Đo | Số | Dùng cho quyết định |
 | --- | --- | --- |
-| Reader khi trúng bảng | 16 ms (ấm), init 1,2 s, 114 / 256 MB | Function đọc riêng, 256 MB |
+| Reader khi trúng bảng | 16 ms (ấm), init 1,2 s, 116 / 256 MB; client ~205 ms | Function đọc riêng, 256 MB |
+| Đọc trượt so với `POST` sync cùng user | 518 ms so với 452 ms ở trung vị (function API ấm): reader và lời gọi Lambda thêm ~50 ms | Tính trong lần đọc thay cho để client tự fallback |
 | Lần chạy tính sẵn 100 user | 14–49 s, do cold start của worker quyết định | Tăng `precompute_max_concurrency` nếu cần nhanh hơn, không tăng RAM |
-| Chi phí | 1 lần chạy 100 user ≈ 0,004 USD; 1 triệu lần đọc trúng ≈ 1,6 USD (sync ≈ 9,8 USD); cố định ≈ 0,7 USD/tháng (long polling + 4 alarm) | Mở rộng nhóm không đáng kể về chi phí |
+| Trần số lần đọc | 10 luồng ở ~40 request/giây: 15% nhận `429` từ stage | Nâng `throttle_rate` trước khi nâng `reader_reserved_concurrency` |
+| Chi phí mỗi 1 triệu lần đọc | Trúng ≈ 1,6 USD; trượt ≈ 11,1 USD; sync ≈ 9,7 USD | Tính sẵn cho nhóm user hay mở app |
+| Chi phí khác | 1 lần chạy 100 user ≈ 0,004 USD; cố định ≈ 0,7 USD/tháng (long polling + 4 alarm) | |

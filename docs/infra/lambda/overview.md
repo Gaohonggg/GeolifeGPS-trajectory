@@ -140,7 +140,7 @@ flowchart LR
 | API Gateway HTTP API | ~1,25 USD/triệu request | |
 | SQS, DynamoDB on-demand | 0,40 USD/triệu request SQS; 0,71 USD/triệu WRU, 0,14 USD/triệu RRU | Long polling rỗng khi rảnh: ~0,26 USD/tháng mỗi hàng đợi |
 | Monitoring | 0,30 USD/metric, 0,10 USD/metric của alarm, 3 USD/dashboard mỗi tháng | Tối đa ~13 USD/tháng; job drift ~1,2 USD/tháng |
-| Kết quả lưu sẵn | | Lần chạy 100 user ≈ 0,004 USD; 1 triệu lần đọc trúng ≈ 1,6 USD (sync ≈ 9,8 USD) |
+| Kết quả lưu sẵn | | Lần chạy 100 user ≈ 0,004 USD; 1 triệu lần đọc trúng ≈ 1,6 USD (trượt ≈ 11,1 USD, sync ≈ 9,7 USD) |
 | S3, ECR | ~0,025 / ~0,1 USD/GB/tháng | Dữ liệu điểm ~2,2 GB, model, vài image |
 
 **Trần khi URL bị gọi liên tục:** 30 environment API × 2 GB ≈ 2,9 USD/giờ, cộng 10 worker ≈ 1 USD/giờ. Budget 20 USD/tháng gửi email ở 50% và 100%. Log group tạo trước bằng Terraform để có retention (Lambda tự tạo thì giữ log vĩnh viễn).
