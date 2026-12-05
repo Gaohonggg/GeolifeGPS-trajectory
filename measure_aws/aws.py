@@ -70,18 +70,18 @@ def predict(url: str, user: int, start: str | None = None, end: str | None = Non
             "cold": r.headers.get("x-cold-start") == "1", "apigwRequestId": r.headers.get("apigw-requestid")}
 
 
-def stored(url: str, user: int, timeout: float = 15) -> dict:
-    """Một lần đọc kết quả lưu sẵn (`GET /v1/users/{id}/prediction`); trả status, thời gian phía client, mã lỗi
-    (`error.code` khi không có kết quả) và nguồn ghi của item (`precomputed.source` khi có)."""
+def stored(url: str, user: int, timeout: float = 35) -> dict:
+    """Một lần gọi `GET /v1/users/{id}/prediction`; trả status, thời gian phía client, mã lỗi (`error.code`), kết quả
+    lấy từ bảng hay vừa tính (`stored.hit`) và nguồn ghi, model của item (`stored.source`, `stored.model_version`)."""
     t = now_ms()
     t0 = time.perf_counter()
     r = httpx.get(f"{url}/v1/users/{user}/prediction", timeout=timeout)
     ms = round((time.perf_counter() - t0) * 1000)
     body = r.json()
-    meta = body.get("precomputed", {}) if r.status_code == 200 else {}
+    meta = body.get("stored", {}) if r.status_code == 200 else {}
     return {"user": user, "status": r.status_code, "t": t, "clientMs": ms,
             "code": None if r.status_code == 200 else body.get("error", {}).get("code"),
-            "source": meta.get("source"), "modelVersion": meta.get("model_version"),
+            "hit": meta.get("hit"), "source": meta.get("source"), "modelVersion": meta.get("model_version"),
             "apigwRequestId": r.headers.get("apigw-requestid")}
 
 

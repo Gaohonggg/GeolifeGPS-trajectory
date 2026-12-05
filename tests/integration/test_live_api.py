@@ -112,7 +112,7 @@ def test_job_matches_sync_response():
 
 
 def test_stored_prediction_matches_last_sync_response():
-    """Request sync không có start / end được lưu lại; endpoint đọc trả đúng kết quả đó, kèm `precomputed`."""
+    """Request sync không có start / end được lưu lại; endpoint đọc trả đúng kết quả đó từ bảng (`stored.hit`)."""
     with httpx.Client(base_url=API_URL, timeout=120) as c:
         sync = c.post("/v1/users/5/predictions").json()
         r = c.get("/v1/users/5/prediction")
@@ -120,8 +120,8 @@ def test_stored_prediction_matches_last_sync_response():
             pytest.skip("stored predictions are served by geolife-reader on AWS")
     assert r.status_code == 200, r.text
     body = r.json()
-    meta = body.pop("precomputed")
+    meta = body.pop("stored")
+    assert meta["hit"] is True and meta["model_version"] >= 1 and meta["data_version"]
     # Lần chạy tính sẵn có thể ghi đè ngay sau request sync; khi đó kết quả là của lần chạy đó.
     if meta["source"] == "sync":
         assert body == sync
-    assert meta["model_version"] >= 1 and meta["data_version"]

@@ -4,7 +4,7 @@ Cùng image với function API, khác `image_config.command`. Module này không
 init của hai function chỉ gồm FastAPI, boto3 và cấu hình.
 
 - `reader`: API Gateway gọi qua route `GET /v1/users/{userId}/prediction`; Mangum đổi event HTTP API (payload v2)
-  thành request cho app của `reader.create_reader_app`.
+  thành request cho app của `reader.create_reader_app`. Bảng trượt thì reader gọi function API (`compute`).
 - `dispatch`: gọi trực tiếp (`aws lambda invoke`, `make aws-precompute`) với payload `{}` hoặc `{"users": <n>}` để
   chạy thử với ít user hơn; trả `{"run_id", "dispatched"}`.
 """
@@ -18,6 +18,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .dispatch import dispatch as run_dispatch
 from .dispatch import read_manifest
+from .compute import LambdaCompute
 from .queue import SqsPrecomputeQueue
 from .reader import ReaderSettings, create_reader_app
 from .store import DynamoPredictionTable
@@ -56,5 +57,7 @@ def reader(event: dict, context) -> dict:
     if _reader is None:
         logging.getLogger().setLevel(logging.INFO)
         s = ReaderSettings()
-        _reader = Mangum(create_reader_app(DynamoPredictionTable(s.predictions_table), s.serving()), lifespan="off")
+        app = create_reader_app(DynamoPredictionTable(s.predictions_table), s.serving(),
+                                LambdaCompute(s.api_function, s.compute_timeout_s))
+        _reader = Mangum(app, lifespan="off")
     return _reader(event, context)

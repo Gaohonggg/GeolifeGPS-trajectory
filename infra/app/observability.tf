@@ -4,7 +4,7 @@
 #   Function (api / worker) và ModelVersion (registry version).
 # - Do job drift phát (drift.tf): DriftPSI theo ModelVersion.
 # - Kết quả lưu sẵn (precompute.tf): không phát metric riêng; tỉ lệ đọc được và lần chạy tính sẵn đọc từ log bằng Logs
-#   Insights (dòng event = "precomputed_lookup" của reader, event = "precompute" của worker).
+#   Insights (dòng event = "stored_lookup" của reader, event = "precompute" của worker).
 # Mỗi alarm gửi email qua SNS cả khi chuyển sang ALARM lẫn khi trở lại OK.
 
 resource "aws_sns_topic" "alerts" {
@@ -340,7 +340,7 @@ locals {
         title = "Đọc kết quả lưu sẵn: số lần theo kết quả (5 phút)", region = local.region, view = "bar"
         query = join(" | ", [
           "SOURCE '${aws_cloudwatch_log_group.reader.name}'",
-          "filter event = \"precomputed_lookup\"",
+          "filter event = \"stored_lookup\"",
           "stats count(*) by outcome, bin(5m)",
         ])
       }
@@ -348,7 +348,7 @@ locals {
     {
       type = "metric", x = 8, y = 24, width = 8, height = 6
       properties = {
-        title = "Reader: thời gian chạy (ms) và số lần gọi", region = local.region, view = "timeSeries", period = 60
+        title = "Reader: thời gian chạy (ms, gồm chờ function API khi bảng trượt) và số lần gọi", region = local.region, view = "timeSeries", period = 60
         metrics = [
           ["AWS/Lambda", "Duration", "FunctionName", aws_lambda_function.reader.function_name, { stat = "p50", label = "p50" }],
           ["...", { stat = "p95", label = "p95" }],

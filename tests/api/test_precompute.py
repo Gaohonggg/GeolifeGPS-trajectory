@@ -1,17 +1,23 @@
-"""Kết quả lưu sẵn với DynamoDB và SQS giả (moto): dispatcher, worker tính sẵn, endpoint đọc, endpoint sync ghi kết quả."""
+"""Kết quả lưu sẵn với DynamoDB và SQS giả (moto): dispatcher, worker tính sẵn, endpoint đọc (đọc bảng, trượt thì
+function API tính), endpoint sync ghi kết quả."""
 from __future__ import annotations
 
+import io
 import json
 from datetime import UTC, datetime, timedelta
 
 import boto3
 import pytest
+from botocore.response import StreamingBody
+from botocore.stub import Stubber
 from fastapi.testclient import TestClient
 from moto import mock_aws
 
 from geolife_api import lambda_handlers
 from geolife_api.app.main import State, create_app
+from geolife_api.lambda_handlers import make_handler
 from geolife_api.precompute import handlers
+from geolife_api.precompute.compute import ComputeUnavailable, LambdaCompute, compute_event
 from geolife_api.precompute.dispatch import choose_users, dispatch, read_manifest
 from geolife_api.precompute.queue import PrecomputeMessage, SqsPrecomputeQueue, is_precompute
 from geolife_api.precompute.reader import create_reader_app
@@ -272,38 +278,92 @@ def test_lambda_worker_routes_precompute_and_job_messages(aws, lambda_env):  # n
 
 # ---- endpoint đọc ----
 
-def reader_client(aws, now=NOW) -> TestClient:
-    return TestClient(create_reader_app(aws.table, SERVING, clock=lambda: now))
+def api_state(aws, users=None, model_version=1) -> State:
+    """State của function API: model trả RESULT, ghi bảng kết quả với registry version `model_version`."""
+    return State(FakeStore(users if users is not None else {5: points()}), FakeModel(RESULT),
+                 predictions=recorder(aws, model_version))
 
 
-def test_reader_returns_stored_result(aws):
+class InProcessCompute:
+    """Reader gọi function API trong cùng tiến trình: event đi qua đúng handler của Lambda."""
+
+    def __init__(self, state: State):
+        self.handler = make_handler(create_app(state=state))
+        self.calls = []
+
+    def __call__(self, user_id: int) -> dict:
+        self.calls.append(user_id)
+        return json.loads(json.dumps(self.handler(compute_event(user_id), Context())))
+
+
+class DownCompute:
+    def __call__(self, user_id: int) -> dict:
+        raise ComputeUnavailable("throttled")
+
+
+def reader_client(aws, compute=None, now=NOW) -> TestClient:
+    return TestClient(create_reader_app(aws.table, SERVING, compute or InProcessCompute(api_state(aws)),
+                                        clock=lambda: now))
+
+
+def test_reader_returns_stored_result_without_computing(aws):
     aws.table.put(stored(model_version=3))
-    r = reader_client(aws).get("/v1/users/5/prediction")
-    assert r.status_code == 200
+    compute = InProcessCompute(api_state(aws))
+    r = reader_client(aws, compute).get("/v1/users/5/prediction")
+    assert r.status_code == 200 and compute.calls == []
     body = r.json()
     assert body["home"] == RESULT["home"] and body["user_id"] == 5
-    assert body["precomputed"] == {"source": "precompute", "run_id": "2026-12-04T09:00:00.000Z",
-                                   "computed_at": "2026-12-04T09:00:00.000Z", "expires_at": "2026-12-11T09:00:00.000Z",
-                                   "model_version": 3, "data_version": "v_2"}
+    assert body["stored"] == {"hit": True, "source": "precompute", "run_id": "2026-12-04T09:00:00.000Z",
+                              "computed_at": "2026-12-04T09:00:00.000Z", "expires_at": "2026-12-11T09:00:00.000Z",
+                              "model_version": 3, "data_version": "v_2"}
 
 
-@pytest.mark.parametrize(("p", "code"), [
-    (None, "not_precomputed"),
-    (stored(model_version=2), "precomputed_stale"),
-    (stored(data="v_1"), "precomputed_stale"),
-    (stored(expires_in=timedelta(seconds=-1)), "precomputed_stale"),
-])
-def test_reader_404(aws, p, code):
+@pytest.mark.parametrize("p", [
+    None,
+    stored(model_version=2),
+    stored(data="v_1"),
+    stored(expires_in=timedelta(seconds=-1)),
+], ids=["not_stored", "other_model", "other_data", "expired"])
+def test_reader_computes_when_no_usable_item(aws, p):
     if p is not None:
         aws.table.put(p)
-    r = reader_client(aws).get("/v1/users/5/prediction")
-    assert r.status_code == 404 and r.json()["error"]["code"] == code and r.json()["error"]["message"]
+    compute = InProcessCompute(api_state(aws))
+    r = reader_client(aws, compute).get("/v1/users/5/prediction")
+    assert r.status_code == 200 and compute.calls == [5]
+    body = r.json()
+    meta = body.pop("stored")
+    assert meta["hit"] is False and meta["source"] == "read_miss" and meta["model_version"] == 1
+    assert body == aws.table.get(5).result and body["home"] == RESULT["home"]
 
 
-def test_reader_503_when_table_unavailable(aws):
-    c = TestClient(create_reader_app(DynamoPredictionTable("missing", aws.db), SERVING))
+def test_reader_hits_after_computing(aws):
+    compute = InProcessCompute(api_state(aws))
+    first = reader_client(aws, compute).get("/v1/users/5/prediction").json()
+    item = aws.table.get(5)
+    second = reader_client(aws, compute, now=item.computed_at).get("/v1/users/5/prediction").json()
+    assert compute.calls == [5]
+    assert second["stored"]["hit"] is True and second["stored"]["source"] == "read_miss"
+    assert {k: v for k, v in first.items() if k != "stored"} == {k: v for k, v in second.items() if k != "stored"}
+
+
+def test_reader_computes_when_table_unavailable(aws):
+    compute = InProcessCompute(State(FakeStore({5: points()}), FakeModel(RESULT),
+                                     predictions=PredictionRecorder(DynamoPredictionTable("missing", aws.db), 1,
+                                                                    "v_2", ttl_days=7)))
+    c = TestClient(create_reader_app(DynamoPredictionTable("missing", aws.db), SERVING, compute))
     r = c.get("/v1/users/5/prediction")
-    assert r.status_code == 503 and r.json()["error"]["code"] == "precomputed_unavailable"
+    # ghi cũng lỗi: kết quả vẫn trả, không có metadata của item
+    assert r.status_code == 200 and r.json()["stored"] == {"hit": False} and compute.calls == [5]
+
+
+def test_reader_returns_request_error_of_compute(aws):
+    r = reader_client(aws, InProcessCompute(api_state(aws, users={}))).get("/v1/users/5/prediction")
+    assert r.status_code == 404 and r.json()["error"]["code"] == "user_not_found"
+
+
+def test_reader_503_when_compute_unavailable(aws):
+    r = reader_client(aws, DownCompute()).get("/v1/users/5/prediction")
+    assert r.status_code == 503 and r.json()["error"]["code"] == "compute_unavailable"
 
 
 def test_reader_rejects_bad_user_id(aws):
@@ -315,12 +375,67 @@ def test_reader_lambda_handler(aws, monkeypatch):
     monkeypatch.setenv("PREDICTIONS_TABLE", "predictions")
     monkeypatch.setenv("SERVING_MODEL_VERSIONS", "1,3")
     monkeypatch.setenv("DATA_VERSION", "v_2")
+    monkeypatch.setenv("API_FUNCTION", "arn:aws:lambda:ap-southeast-1:123456789012:function:geolife-api:live")
     monkeypatch.setattr(handlers, "_reader", None)
+    monkeypatch.setattr(handlers, "LambdaCompute", lambda function, timeout_s: DownCompute())
     aws.table.put(stored(expires_in=timedelta(days=3650)))
     r = handlers.reader(http_api_event("GET", "/v1/users/5/prediction"), Context())
-    assert r["statusCode"] == 200 and json.loads(r["body"])["precomputed"]["model_version"] == 1
+    assert r["statusCode"] == 200 and json.loads(r["body"])["stored"]["model_version"] == 1
     r = handlers.reader(http_api_event("GET", "/v1/users/6/prediction"), Context())
-    assert r["statusCode"] == 404
+    assert r["statusCode"] == 503
+
+
+# ---- function API nhận event tính của reader ----
+
+def test_compute_event_stores_result(aws):
+    handler = make_handler(create_app(state=api_state(aws)))
+    r = handler(compute_event(5), Context())
+    assert r["statusCode"] == 200 and r["coldStart"] is True and r["result"]["user_id"] == 5
+    item = aws.table.get(5)
+    assert item.source == "read_miss" and r["stored"] == item.metadata()
+    assert handler(compute_event(5), Context())["coldStart"] is False
+
+
+def test_compute_event_errors():
+    handler = make_handler(create_app(state=State(FakeStore({5: points()}), None)))
+    r = handler(compute_event(5), Context())
+    assert r == {"statusCode": 503, "error": {"code": "model_unavailable", "message": "model is loading"},
+                 "coldStart": True}
+    handler = make_handler(create_app(state=State(FakeStore({}), FakeModel(RESULT))))
+    assert handler(compute_event(5), Context())["error"]["code"] == "user_not_found"
+
+
+def lambda_compute(response: dict | None = None, error: str | None = None) -> LambdaCompute:
+    client = boto3.client("lambda", region_name=REGION, aws_access_key_id="x", aws_secret_access_key="x")
+    stub = Stubber(client)
+    expected = {"FunctionName": "geolife-api:live", "Payload": json.dumps(compute_event(5))}
+    if error is not None:
+        stub.add_client_error("invoke", service_error_code=error, expected_params=expected)
+    else:
+        stub.add_response("invoke", response, expected)
+    stub.activate()
+    return LambdaCompute("geolife-api:live", timeout_s=27, client=client)
+
+
+def payload(body: dict) -> StreamingBody:
+    raw = json.dumps(body).encode()
+    return StreamingBody(io.BytesIO(raw), len(raw))
+
+
+def test_lambda_compute_returns_payload():
+    body = {"statusCode": 404, "error": {"code": "user_not_found", "message": "user 5 not found"}}
+    assert lambda_compute({"StatusCode": 200, "Payload": payload(body)})(5) == body
+
+
+@pytest.mark.parametrize("kind", ["function_error", "throttled"])
+def test_lambda_compute_failures(kind):
+    if kind == "function_error":
+        c = lambda_compute({"StatusCode": 200, "FunctionError": "Unhandled",
+                            "Payload": payload({"errorMessage": "Task timed out after 29.00 seconds"})})
+    else:
+        c = lambda_compute(error="TooManyRequestsException")
+    with pytest.raises(ComputeUnavailable):
+        c(5)
 
 
 # ---- endpoint sync ghi kết quả ----
@@ -336,7 +451,8 @@ def test_sync_stores_result_without_time_range(aws):
     p = aws.table.get(5)
     assert p.source == "sync" and p.run_id is None and p.model_version == 1 and p.result == body
     r = reader_client(aws, now=p.computed_at).get("/v1/users/5/prediction")
-    assert r.status_code == 200 and {k: v for k, v in r.json().items() if k != "precomputed"} == body
+    assert r.status_code == 200 and {k: v for k, v in r.json().items() if k != "stored"} == body
+    assert r.json()["stored"]["hit"] is True
 
 
 def test_sync_with_time_range_does_not_store(aws):

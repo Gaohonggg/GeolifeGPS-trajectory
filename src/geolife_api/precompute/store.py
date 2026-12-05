@@ -1,15 +1,16 @@
 """Bảng kết quả lưu sẵn (`geolife-predictions`): mỗi user một item, là kết quả gần nhất trên toàn bộ điểm của user.
 
-Hai nguồn ghi cùng một dạng item:
+Ba nguồn ghi cùng một dạng item:
 
 | `source` | Ai ghi | Khi nào |
 | --- | --- | --- |
 | `precompute` | worker, nhánh tính sẵn | mỗi lần chạy, cho từng user trong nhóm; có `run_id` của lần chạy |
+| `read_miss` | function API, khi reader gọi | `GET /v1/users/{id}/prediction` không có item dùng được |
 | `sync` | endpoint `POST /v1/users/{id}/predictions` | request không có `start` / `end` |
 
 Lần ghi sau thay item trước, không có điều kiện: cùng model và cùng bản dữ liệu cho cùng kết quả, nên thứ tự ghi chỉ
 quyết định `model_version` của item khi hai model cùng được phục vụ (canary). Reader kiểm item trước khi trả
-(`unusable_reason`), nên một item ghi bởi model không còn phục vụ chỉ làm client gọi sync, không trả kết quả sai.
+(`unusable_reason`), nên một item ghi bởi model không còn phục vụ chỉ làm reader tính lại, không trả kết quả sai.
 
 Item còn dùng được khi:
 - `model_version` thuộc các model đang phục vụ: champion, và challenger khi đang canary;
@@ -34,9 +35,9 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from ..jobs.store import iso_ms, parse_iso_ms
 
-SOURCES = ("precompute", "sync")
+SOURCES = ("precompute", "read_miss", "sync")
 
-# Một lần đọc / ghi chậm thì bỏ sớm: reader trả 503 để client gọi sync, endpoint sync không giữ response lại.
+# Một lần đọc / ghi chậm thì bỏ sớm: reader chuyển sang tính, người ghi không giữ response lại.
 CLIENT_CONFIG = Config(connect_timeout=1, read_timeout=1, retries={"mode": "standard", "max_attempts": 2})
 
 
@@ -56,7 +57,7 @@ class StoredPrediction:
     run_id: str | None = None  # chỉ có khi source = "precompute"
 
     def metadata(self) -> dict:
-        """Trường `precomputed` của response: kết quả được tính khi nào, bởi model và bản dữ liệu nào."""
+        """Trường `stored` của response đọc: item được ghi bởi ai, khi nào, bằng model và bản dữ liệu nào."""
         meta = {"source": self.source, "computed_at": iso_ms(self.computed_at),
                 "expires_at": iso_ms(self.expires_at), "model_version": self.model_version,
                 "data_version": self.data_version}

@@ -1,10 +1,12 @@
 # Kết quả lưu sẵn: bảng kết quả, lần chạy tính sẵn (dispatcher → hàng đợi → worker) và function đọc (reader).
 #
 # - Bảng geolife-predictions: mỗi user một item, kết quả gần nhất trên toàn bộ điểm của user. Worker ghi khi chạy tính
-#   sẵn, function API ghi khi request sync không có start / end (src/geolife_api/precompute/store.py).
+#   sẵn; function API ghi khi request sync không có start / end và khi reader yêu cầu tính
+#   (src/geolife_api/precompute/store.py).
 # - Dispatcher chọn nhóm user từ manifest của bản dữ liệu và gửi mỗi user một message (make aws-precompute).
 # - Hàng đợi geolife-precompute → alias live của worker: cùng chia canary_weight như job của client.
-# - Reader phục vụ GET /v1/users/{userId}/prediction bằng một GetItem; không nạp model.
+# - Reader phục vụ GET /v1/users/{userId}/prediction: một GetItem; bảng không có item dùng được thì reader gọi alias
+#   live của function API tính và ghi (src/geolife_api/precompute/compute.py). Reader không nạp model.
 # Khi không có lần chạy và không có request đọc, chỉ còn tiền lưu item và các lần long polling rỗng của event source
 # mapping (tính theo request SQS).
 
@@ -161,7 +163,7 @@ resource "aws_iam_role" "reader" {
   })
 }
 
-# Chỉ đọc bảng kết quả.
+# Đọc bảng kết quả; gọi alias live của function API khi bảng trượt (function API ghi, reader không ghi).
 resource "aws_iam_role_policy" "reader" {
   name = "reader"
   role = aws_iam_role.reader.id
@@ -172,6 +174,11 @@ resource "aws_iam_role_policy" "reader" {
         Effect   = "Allow"
         Action   = "dynamodb:GetItem"
         Resource = aws_dynamodb_table.predictions.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = "lambda:InvokeFunction"
+        Resource = aws_lambda_alias.live.arn
       },
       {
         Effect   = "Allow"
@@ -189,6 +196,7 @@ resource "aws_cloudwatch_log_group" "reader" {
 
 # Không chứa model nên chỉ có một version đang phục vụ. Model / bản dữ liệu đang phục vụ đổi (make aws-promote) thì
 # biến môi trường đổi, Lambda đóng version mới và alias live chuyển sang.
+# Timeout đủ chờ function API (api_timeout) khi bảng trượt; reader bỏ chờ sớm hơn 2 giây để còn kịp trả 503.
 resource "aws_lambda_function" "reader" {
   function_name = "${local.name}-reader"
   role          = aws_iam_role.reader.arn
@@ -196,7 +204,7 @@ resource "aws_lambda_function" "reader" {
   image_uri     = local.image
   architectures = ["arm64"]
   memory_size   = var.reader_memory
-  timeout       = 5
+  timeout       = var.api_timeout
   publish       = true
 
   reserved_concurrent_executions = var.paused ? 0 : var.reader_reserved_concurrency
@@ -211,6 +219,8 @@ resource "aws_lambda_function" "reader" {
       PREDICTIONS_TABLE      = aws_dynamodb_table.predictions.name
       SERVING_MODEL_VERSIONS = join(",", [for v in local.serving_model_versions : tostring(v)])
       DATA_VERSION           = "v_${var.data_version}"
+      API_FUNCTION           = aws_lambda_alias.live.arn
+      COMPUTE_TIMEOUT_S      = tostring(var.api_timeout - 2)
     }
   }
 
@@ -237,7 +247,7 @@ resource "aws_apigatewayv2_integration" "reader" {
   integration_type       = "AWS_PROXY"
   integration_uri        = aws_lambda_alias.reader_live.invoke_arn
   payload_format_version = "2.0"
-  timeout_milliseconds   = 10000
+  timeout_milliseconds   = 30000
 }
 
 resource "aws_apigatewayv2_route" "reader" {

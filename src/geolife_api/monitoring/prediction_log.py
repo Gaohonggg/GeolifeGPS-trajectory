@@ -111,7 +111,7 @@ class Monitor:
         inv = invocation.get()
         fields = {
             "event": "prediction",
-            "source": source,                             # sync | job | precompute
+            "source": source,                             # sync | read_miss | job | precompute
             "userId": user_id,
             "Function": self.function,
             "ModelVersion": self.model_version,

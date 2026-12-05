@@ -17,6 +17,10 @@ Pha init của function on-demand có trần 10 giây; quá trần thì Lambda b
 - Nạp lỗi: thread nạp lại ngay. Lỗi xảy ra khi đã có request đang chờ thì request đó trả `503 model_unavailable`;
   request sau chờ lần nạp mới.
 
+Function API còn nhận event `{"kind": "compute", "user_id": …}` do reader gọi thẳng khi bảng kết quả lưu sẵn không có
+item dùng được (`geolife_api.precompute.compute`). Event này không đi qua Mangum: handler chạy
+`predict_and_store` như endpoint sync và trả JSON thay cho response HTTP.
+
 Response đầu tiên của mỗi environment có header `X-Cold-Start: 1` để phía client tách request có cold start khi đo.
 Mỗi lần gọi, handler đặt `prediction_log.invocation` (Lambda version đang chạy, có phải lần gọi đầu của environment) để
 dòng log dự đoán ghi kèm (`geolife_api.monitoring.prediction_log`).
@@ -47,9 +51,11 @@ from mangum import Mangum
 
 from .app import model as model_lib
 from .app.config import Settings
-from .app.main import State, create_app
+from .app.errors import ApiError
+from .app.main import State, create_app, predict_and_store
 from .jobs.worker import Worker, WorkerConfig
 from .monitoring import prediction_log
+from .precompute.compute import is_compute_event
 from .precompute.queue import SqsPrecomputeQueue, is_precompute
 from .precompute.worker import PrecomputeConfig, PrecomputeWorker
 
@@ -98,9 +104,9 @@ class ModelLoader:
 
 
 def make_handler(app: FastAPI, loader: ModelLoader | None = None) -> Handler:
-    """Handler cho HTTP API payload v2; gắn `X-Cold-Start: 1` vào response đầu tiên.
+    """Handler cho HTTP API payload v2 và event tính của reader; gắn `X-Cold-Start: 1` vào response HTTP đầu tiên.
 
-    Có `loader` và app chưa có model: chờ `loader` trước khi chuyển request cho app.
+    Có `loader` và app chưa có model: chờ `loader` trước khi xử lý.
     """
     adapter = Mangum(app, lifespan="off")
     state: State = app.state.geolife
@@ -114,13 +120,29 @@ def make_handler(app: FastAPI, loader: ModelLoader | None = None) -> Handler:
             if _take_model(state, loader):
                 waited = {"modelWaitS": round(time.perf_counter() - t0, 3)}
                 log.info("request waited %.2fs for the model", *waited.values(), extra=waited)
-        response = adapter(event, context)
-        if first:
-            response.setdefault("headers", {})["x-cold-start"] = "1"
-            first = False
+        if is_compute_event(event):
+            response = compute(state, int(event["user_id"]))
+            response["coldStart"] = first
+        else:
+            response = adapter(event, context)
+            if first:
+                response.setdefault("headers", {})["x-cold-start"] = "1"
+        first = False
         return response
 
     return handler
+
+
+def compute(state: State, user_id: int) -> dict:
+    """Tính và ghi kết quả của user cho reader; response theo `geolife_api.precompute.compute`."""
+    try:
+        result, stored = predict_and_store(state, user_id, source="read_miss")
+    except ApiError as e:
+        return {"statusCode": e.status, "error": {"code": e.code, "message": e.message}}
+    except Exception:
+        log.exception("unexpected error computing user %s", user_id)
+        return {"statusCode": 500, "error": {"code": "internal_error", "message": "unexpected error"}}
+    return {"statusCode": 200, "result": result, "stored": None if stored is None else stored.metadata()}
 
 
 def _take_model(state: State, loader: ModelLoader) -> bool:

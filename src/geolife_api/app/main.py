@@ -3,9 +3,10 @@
 Model nạp ở thread nền; trong lúc chưa nạp xong, /v1/health và endpoint dự đoán sync trả 503. Endpoint job không chạy
 model nên vẫn nhận job trong lúc đó.
 
-Endpoint sync ghi kết quả vào bảng kết quả lưu sẵn (`geolife_api.precompute.store`) khi request không có `start` /
-`end`: kết quả trên toàn bộ điểm của user là đúng thứ endpoint đọc `GET /v1/users/{id}/prediction` trả về. Ghi lỗi
-thì request vẫn trả kết quả.
+Kết quả trên toàn bộ điểm của user (không có `start` / `end`) được ghi vào bảng kết quả lưu sẵn
+(`geolife_api.precompute.store`), đúng thứ `GET /v1/users/{id}/prediction` trả về. `predict_and_store` làm việc này
+cho endpoint sync và cho lần tính mà reader yêu cầu khi bảng không có item dùng được
+(`geolife_api.lambda_handlers`). Ghi lỗi thì vẫn trả kết quả.
 """
 from __future__ import annotations
 
@@ -26,7 +27,8 @@ from . import model as model_lib
 from .config import Settings
 from .errors import ApiError, add_handlers
 from ..monitoring.prediction_log import Monitor, registry_version
-from ..precompute.store import DynamoPredictionTable, PredictionRecorder, PredictionsUnavailable, data_version
+from ..precompute.store import (DynamoPredictionTable, PredictionRecorder, PredictionsUnavailable,
+                                StoredPrediction, data_version)
 from .points import S3PointStore
 from .schemas import Health, UserPrediction
 from .service import PointStore, check_request, predict_user
@@ -96,20 +98,26 @@ def health(request: Request):
 @router.post("/users/{user_id}/predictions", response_model=UserPrediction)
 def predict(request: Request, user_id: Annotated[int, Path(ge=0)],
             start: Annotated[str | None, Query()] = None, end: Annotated[str | None, Query()] = None):
-    state: State = request.app.state.geolife
-    if state.model is None:
-        raise ApiError(503, "model_unavailable", "model is loading")
-    result = predict_user(state.store, state.model, user_id, start, end, monitor=state.monitor)
-    if start is None and end is None and state.predictions is not None:
-        _store(state.predictions, result)
+    result, _ = predict_and_store(request.app.state.geolife, user_id, start, end, source="sync")
     return result
 
 
-def _store(recorder: PredictionRecorder, result: dict) -> None:
+def predict_and_store(state: State, user_id: int, start: str | None = None, end: str | None = None, *,
+                      source: str) -> tuple[dict, StoredPrediction | None]:
+    """Chạy model cho user; không có `start` / `end` thì ghi kết quả vào bảng với `source`.
+
+    Trả kết quả và item đã ghi (None: có khoảng thời gian, không cấu hình bảng, hoặc ghi lỗi).
+    """
+    if state.model is None:
+        raise ApiError(503, "model_unavailable", "model is loading")
+    result = predict_user(state.store, state.model, user_id, start, end, monitor=state.monitor, source=source)
+    if start is not None or end is not None or state.predictions is None:
+        return result, None
     try:
-        recorder.record(result, source="sync", now=datetime.now(UTC))
+        return result, state.predictions.record(result, source=source, now=datetime.now(UTC))
     except PredictionsUnavailable:
-        log.warning("cannot store sync result of user %s", result["user_id"], exc_info=True)
+        log.warning("cannot store %s result of user %s", source, user_id, exc_info=True)
+        return result, None
 
 
 def _job_state(request: Request) -> State:
