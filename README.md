@@ -33,28 +33,7 @@
 
 ## 🔁 Pipeline
 
-```mermaid
-flowchart LR
-  raw[(".plt thô<br/>182 user")] --> eda["EDA<br/>chỉ dữ liệu thô"]
-  eda --> pre["Preprocess v_n<br/>làm sạch · dev / holdout"]
-  pre --> tune["Tuning model v_k<br/>chọn tham số trên dev"]
-
-  subgraph model["Một model version"]
-    direction LR
-    stay["stay"] --> place["place"] --> ho["home / office<br/>+ confidence"]
-  end
-
-  tune --> model
-  model --> reg[("MLflow registry<br/>Databricks")]
-  reg --> aws["AWS Lambda API"]
-
-  classDef data fill:#e8f1fb,stroke:#3b82f6,color:#0b2545
-  classDef step fill:#f3f4f6,stroke:#6b7280,color:#111827
-  classDef out fill:#fff4e5,stroke:#f59e0b,color:#3b2600
-  class raw,reg data
-  class eda,pre,tune,stay,place,ho step
-  class aws out
-```
+![Pipeline: dữ liệu thô → EDA → preprocess → tuning → model version → MLflow registry → AWS Lambda API](slides/readme_charts/pipeline.svg)
 
 Preprocess và model đều có version riêng, mỗi version là một thư mục có `config.yaml`. Version đã có kết quả thì không sửa: đổi tham số thì tạo version mới.
 
@@ -62,54 +41,7 @@ Preprocess và model đều có version riêng, mỗi version là một thư m�
 
 ## ☁️ Kiến trúc AWS
 
-```mermaid
-flowchart TB
-  client(["Client"]) -->|HTTPS| apigw{{"API Gateway HTTP API<br/>throttling · access log"}}
-
-  subgraph api["Lambda geolife-api · arm64 · FastAPI + Mangum"]
-    direction LR
-    live["alias live"] -->|"100 − w %"| champ["version @champion"]
-    live -.->|"canary w %"| chal["version @challenger"]
-  end
-  apigw --> live
-
-  subgraph store["Lưu trữ"]
-    direction LR
-    s3[("S3 artifacts<br/>model · điểm GPS parquet · baseline")]
-    ecr[("ECR<br/>image theo git SHA")]
-  end
-  store -.->|"image · model lúc init · điểm mỗi request"| api
-
-  subgraph async["Job bất đồng bộ"]
-    direction LR
-    sqs[["SQS geolife-jobs"]] --> worker["Lambda geolife-worker"]
-    sqs -.->|"quá 3 lần nhận"| dlq[["DLQ"]]
-    worker --> ddb[("DynamoDB geolife-jobs")]
-  end
-  api -->|"tạo / đọc job"| async
-
-  subgraph pre["Kết quả lưu sẵn"]
-    direction LR
-    disp["Lambda dispatcher<br/>make aws-precompute"] --> pq[["SQS geolife-precompute"]] --> pworker["Lambda geolife-worker"]
-    pworker --> preds[("DynamoDB geolife-predictions")]
-    reader["Lambda geolife-reader"] -->|GetItem| preds
-  end
-  apigw -->|"GET /v1/users/{id}/prediction"| reader
-  reader -->|"trượt: gọi alias live"| live
-  api -->|"tính khi trượt, sync không start / end: ghi"| preds
-
-  subgraph obs["Monitoring"]
-    direction LR
-    cw[("CloudWatch<br/>log · EMF · dashboard")] --> drift["Lambda geolife-drift<br/>PSI mỗi phút"] --> alarm{{"Alarm → SNS → email"}}
-  end
-  async --> obs
-  api --> obs
-
-  classDef aws fill:#fff4e5,stroke:#f59e0b,color:#3b2600
-  classDef store fill:#e8f1fb,stroke:#3b82f6,color:#0b2545
-  class apigw,live,champ,chal,worker,drift,alarm,disp,pworker,reader aws
-  class s3,ecr,ddb,sqs,dlq,cw,pq,preds store
-```
+![Kiến trúc AWS: API Gateway, Lambda geolife-api với alias live, reader và bảng kết quả lưu sẵn, job async qua SQS, monitoring](slides/readme_charts/aws-architecture.svg)
 
 Không có VPC, load balancer hay database: khi không có request, hệ thống chỉ tốn lưu trữ, metric riêng và job drift. Sơ đồ đầy đủ (Function URL cho challenger, EventBridge Scheduler, Terraform), bảng thành phần, quyết định và chi phí: [**docs/infra/lambda/overview.md**](docs/infra/lambda/overview.md).
 
@@ -192,19 +124,19 @@ uv run jupyter nbconvert --to notebook --execute --inplace preprocess/v_1/prepro
 
 Contract đầy đủ: [openapi.yaml](docs/openapi.yaml) · nguyên tắc thiết kế: [api_design](docs/api_design.md) · đường đi của một request: [request_flow](docs/infra/lambda/serving/request_flow.md).
 
+**Đọc kết quả lưu sẵn** (`GET /v1/users/{userId}/prediction`): trúng bảng thì trả ngay, trượt thì function API tính, ghi lại rồi trả.
+
+![Luồng GET prediction: reader đọc DynamoDB; trúng trả stored.hit = true, trượt gọi geolife-api tính, ghi read_miss, trả stored.hit = false](slides/readme_charts/get-prediction.svg)
+
+**Vòng đời job async** (`POST …/prediction-jobs`, `GET /v1/jobs/{jobId}`):
+
+![Vòng đời job: queued → running → succeeded / failed, requeue khi lỗi tạm, lần nhận thứ 4 ghi worker_crashed](slides/readme_charts/job-lifecycle.svg)
+
 ---
 
 ## 🚀 Phát hành
 
-```mermaid
-flowchart LR
-  A["1 · Dữ liệu điểm<br/>make aws-export-points"] --> B["2 · Image<br/>make aws-build<br/>make aws-push"]
-  B --> C["3 · Promote<br/>make aws-promote"]
-  C --> D["4 · Kiểm tra<br/>make aws-smoke<br/>make aws-canary-check"]
-  D --> E{"canary ổn?"}
-  E -->|"có: @challenger → @champion"| C
-  E -->|"không: xoá @challenger"| C
-```
+![Quy trình phát hành: dữ liệu điểm → image → promote → kiểm tra, canary ổn thì chốt, không thì huỷ](slides/readme_charts/release-flow.svg)
 
 | Bước | Lệnh | Việc làm |
 | --- | --- | --- |
@@ -214,6 +146,10 @@ flowchart LR
 | 3. Promote | `make aws-promote` | đọc `@champion` / `@challenger` trên registry, phát hành lên S3 version còn thiếu, đưa alias `live` lên Lambda version của `@champion` và chia `canary_weight` % (`infra/app/canary.auto.tfvars`) sang `@challenger` |
 | 4. Kiểm tra | `make aws-smoke` · `make aws-canary-check` | gọi các endpoint; đo tỉ lệ, 5xx, latency theo Lambda version |
 | Dừng khẩn | `make aws-pause` / `make aws-resume` | chặn mọi request và dừng worker / bật lại |
+
+Canary trên alias: registry giữ vai trò, `make aws-promote` đóng mỗi model thành một Lambda version bất biến, alias `live` chia `canary_weight` % sang version của `@challenger`.
+
+![Canary trên Lambda alias: @champion và @challenger thành version A và B, alias live chia 80 / 20, alias challenger gọi thẳng qua Function URL](slides/readme_charts/canary-alias.svg)
 
 Quy trình đầy đủ: [deployment](docs/infra/lambda/release/deployment.md) · [deploy_strategies](docs/infra/lambda/release/deploy_strategies.md).
 

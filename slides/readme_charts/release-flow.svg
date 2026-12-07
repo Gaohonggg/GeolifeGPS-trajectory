@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 960 320" width="960" height="320" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="release-flow-title release-flow-desc" id="release-flow-root">
+<title id="release-flow-title">Quy trình phát hành</title>
+<desc id="release-flow-desc">Bốn bước dữ liệu điểm, image, promote và kiểm tra; khi canary ổn thì chốt @challenger lên @champion, không ổn thì xoá @challenger, rồi promote lại.</desc>
+<defs>
+      <style>#release-flow-root { font-family: 'Geist', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #2d3142; }
+      #release-flow-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#release-flow-root .diagram-container { overflow-x: visible; }
+}</style>
+<marker id="release-flow-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="release-flow-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+<marker id="release-flow-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+<marker id="release-flow-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+</defs>
+<rect width="100%" height="100%" rx="12" fill="#f5f5f5"/>
+<!-- zones -->
+
+<!-- arrows -->
+<path d="M216,80 H280" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#release-flow-arrow)"/>
+<path d="M448,80 H512" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#release-flow-arrow)"/>
+<path d="M680,80 H744" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#release-flow-arrow)"/>
+<path d="M828,120 V164" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#release-flow-arrow)"/>
+<path d="M756,200 H632 Q624,200 624,192 V120" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#release-flow-arrow)"/>
+<path d="M828,236 V264 Q828,272 820,272 H576 Q568,272 568,264 V120" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#release-flow-arrow)"/>
+<!-- labels -->
+<rect x="660" y="180" width="60" height="12" rx="2" fill="#f5f5f5"/>
+<text x="690" y="189" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">CÓ · CHỐT</text>
+<rect x="628" y="208" width="124" height="12" rx="2" fill="#f5f5f5"/>
+<text x="690" y="217" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0em">@challenger → @champion</text>
+<rect x="666" y="252" width="68" height="12" rx="2" fill="#f5f5f5"/>
+<text x="700" y="261" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">KHÔNG · HUỶ</text>
+<rect x="658" y="280" width="84" height="12" rx="2" fill="#f5f5f5"/>
+<text x="700" y="289" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0em">xoá @challenger</text>
+<!-- nodes -->
+<rect x="48" y="40" width="168" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="40" width="168" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="56" y="46" width="20" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.4" stroke-width="0.8"/>
+<text x="66" y="55" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.08em">01</text>
+<text x="132" y="87" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" text-anchor="middle">Dữ liệu điểm</text>
+<text x="132" y="101" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">make aws-export-points</text>
+<rect x="280" y="40" width="168" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="280" y="40" width="168" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="288" y="46" width="20" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.4" stroke-width="0.8"/>
+<text x="298" y="55" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.08em">02</text>
+<text x="364" y="80.5" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" text-anchor="middle">Image</text>
+<text x="364" y="94.5" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">make aws-build</text>
+<text x="364" y="107.5" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">make aws-push</text>
+<rect x="512" y="40" width="168" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="512" y="40" width="168" height="80" rx="6" fill="#bf4520" stroke="#bf4520" stroke-width="1.2" fill-opacity="0.08"/>
+<rect x="520" y="46" width="20" height="12" rx="2" fill="none" stroke="#bf4520" stroke-opacity="0.4" stroke-width="0.8"/>
+<text x="530" y="55" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.08em">03</text>
+<text x="596" y="87" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" text-anchor="middle">Promote</text>
+<text x="596" y="101" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">make aws-promote</text>
+<rect x="744" y="40" width="168" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="744" y="40" width="168" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="752" y="46" width="20" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.4" stroke-width="0.8"/>
+<text x="762" y="55" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.08em">04</text>
+<text x="828" y="80.5" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" text-anchor="middle">Kiểm tra</text>
+<text x="828" y="94.5" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">make aws-smoke</text>
+<text x="828" y="107.5" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">make aws-canary-check</text>
+<!-- extras -->
+<polygon points="828,164 900,200 828,236 756,200" fill="#f5f5f5"/><polygon points="828,164 900,200 828,236 756,200" fill="#ffffff" stroke="#2d3142" stroke-width="1"/><text x="828" y="204" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" text-anchor="middle">canary ổn?</text>
+<text x="48" y="196" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', Georgia, 'Times New Roman', serif" text-anchor="start">Vai trò @champion / @challenger nằm trên registry;</text>
+<text x="48" y="220" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', Georgia, 'Times New Roman', serif" text-anchor="start">promote đọc vai trò rồi đưa ra Lambda.</text>
+</svg>
